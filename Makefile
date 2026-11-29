@@ -97,7 +97,7 @@ image-smoke: ## prove the dev image's init and validators (offline; needs a buil
 bench-runtime: ## time box work under crun and gVisor on this host (docs/gvisor.md; ARGS=--quick)
 	@bash scripts/bench-runtime.sh $(ARGS)
 
-check: lint test ## lint + test (what the pre-commit hook runs)
+check: lint test ## lint + test (the pre-commit hook runs a lighter set)
 
 hooks: ## install the git pre-commit, pre-merge-commit and commit-msg hooks (symlinks)
 	@ln -sf ../../hooks/pre-commit .git/hooks/pre-commit \

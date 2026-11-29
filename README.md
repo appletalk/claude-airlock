@@ -16,7 +16,7 @@ allowlist, every connection is logged, and service credentials (GitHub, git, a c
 added by the proxy, so they never enter the box. It runs as a systemd service you install as
 root. The in-box firewall alone (setup step 2) is the quick start.
 
-![Four Unix users, each running Claude in its own airlock box: claude, the agent; claude-web, which researches the web for it; claude-guard, which checks each answer; claude-audit, the optional auditor, which reads the audit store when you ask. airlock-envoy gives each its own listeners.](docs/agent-users.svg)
+![Four Unix users, each running Claude in its own airlock box: claude, the agent; claude-web, which researches the web for it; claude-guard, which checks each answer; claude-audit, the optional auditor, which reads the audit store when you ask. Web research (claude-web and claude-guard) is optional too. airlock-envoy gives each its own listeners.](docs/agent-users.svg)
 
 With [agent users](docs/agents.md) on top of airlock-envoy, Claude runs as its own Unix user,
 `claude`, and never gets the open web. When it needs something from the web it queues a
@@ -51,6 +51,7 @@ Details: [docs/security-model.md](docs/security-model.md). To report a weakness:
   means `systemd=true` under `[boot]` in `/etc/wsl.conf`.
 - A Claude subscription (auth is a long-lived OAuth token; step 4).
 - `zsh`, for the shell integration (`airlock`, `alpaste` and the `claude` guard).
+- `jq` on the host: the launcher merges the box's settings and MCP config with it.
 - `~/.local/bin` on your `PATH`.
 
 ## Setup
@@ -95,7 +96,8 @@ make install-airlock          # the launcher and images alone (or: ./bin/install
 ```
 
 This links `airlock` into `~/.local/bin`, writes a default host config, builds the images
-(`claude-airlock:base` and `:dev`), and finishes with `airlock doctor`. The doctor starts a
+(`claude-airlock:base` and `:dev`), and finishes with `airlock doctor` and an offline smoke test
+of the dev image's tools. The doctor starts a
 real throwaway box and makes it *prove* containment: an allowed host must be reachable and
 a denied host must not be. If that fails, the install says so loudly.
 
@@ -219,6 +221,7 @@ airlock telemetry show          always off
 airlock tmp                     print (and create) this project's $AIRLOCK_TMP
 airlock paste                   save the clipboard IMAGE where a box can read it
 airlock paste --copy            ...and put the path on the clipboard (what `alpaste` does)
+airlock paste --project DIR     paste into another project's box, for this call
 airlock paste list [N]          list recent pastes, newest first
 airlock doctor                  prove this host can contain a box (live test)
 
@@ -247,7 +250,7 @@ More in [docs/configuration.md](docs/configuration.md#secrets-airlock-secret).
 | Scratch files (`$AIRLOCK_TMP`) and pasting images into a box (`airlock paste`) | [docs/scratch-and-pastes.md](docs/scratch-and-pastes.md) |
 | Installing and updating, signing in (`airlock login`), telemetry, statusline | [docs/install.md](docs/install.md) |
 | Running boxes as a dedicated user, and installing from a bundle | [docs/dedicated-user.md](docs/dedicated-user.md) |
-| Agent users with their own sessions (`make install-agents`) | [docs/agents.md](docs/agents.md) |
+| Agent users with their own sessions (`sudo make install-agents`) | [docs/agents.md](docs/agents.md) |
 | Images, offline config validators, corporate CA certs | [docs/images.md](docs/images.md) |
 | Security model, known limitations, host hardening | [docs/security-model.md](docs/security-model.md) |
 | Reporting a vulnerability | [SECURITY.md](SECURITY.md) |
@@ -260,7 +263,7 @@ make bootstrap   # vendor the pinned shellcheck (sha256) + bats (commit) into .t
 make hooks       # install the git hooks (lint + tests, and no site details: see below)
 make lint        # shellcheck the launcher, firewall and helper scripts (+ zsh -n on the integration)
 make test        # run the bats suite against both engines (podman + docker)
-make check       # lint + test (what the hook runs)
+make check       # lint + test (the pre-commit hook runs a lighter set: see hooks/pre-commit)
 make image-smoke # prove the dev image's init and validators (offline; needs a built :dev)
 make doctor      # live containment test on this host
 ```
@@ -273,8 +276,8 @@ against your own list of patterns, kept outside the repo: one regex per line in
 `git config airlock.privateNames` names. Before publishing, run it over what you're about to
 push: `scripts/private-names-check --range origin/main..main`.
 
-`make help` lists every target. The launcher is Bash on purpose: it composes the engine,
-`iptables`, `pass` and `jq`. Keep it shellcheck-clean and covered by the bats suite, which
+`make help` lists every target. The launcher and the in-box firewall are Bash on purpose: they
+compose the engine, `iptables`, `pass` and `jq`. Keep it shellcheck-clean and covered by the bats suite, which
 drives the real launcher with a stubbed engine.
 
 `make lint` and `make test` prefer a system shellcheck and bats over `.tooling/`. That

@@ -298,7 +298,8 @@ machine (nothing leaves it):
   else's `sudo` is even read), the kernel's drops starting with the agents' nft log prefixes, journald's
   notices when it suppressed any of these, and the store's own units. Who wrote a line is decided
   only by the fields journald itself sets (uid, process, unit), never by what the sender says. The rest of the journal stays where it is.
-  Envoy's files are never read: Envoy's own account can write that directory.
+  Envoy's files are never read: each Envoy's own account (`airlock-envoy`, `airlock-envoy-web`)
+  can write its log directory.
 - **Classified as it is stored** (fields a sender can't set: journald takes only uppercase field
   names, and Envoy's own JSON sits under `envoy.*`):
   - `audit.kind`: which rule kept the line: `envoy-refused`, `envoy-allowed`, `envoy-web-refused`,
@@ -462,7 +463,7 @@ machine (nothing leaves it):
   - `claude-agent audit` reviews the last 7 days (`--days <n>`, up to 90); `claude-agent audit
     "<question>"` answers one question (quoted: a single word is taken for a mistyped command).
     Each run is a fresh one-shot Claude in a box, 60 turns and 20 minutes at most, with Bash for
-    curl to the store and a few text tools (jq, grep, head, tail, wc, cut), allowed in its managed
+    curl to the store and a few text tools (jq, grep, head, tail, wc, cut, date), allowed in its managed
     settings, which alone decide its permissions; no Write, Edit or web tools. curl can still
     write files in the box (`-o`), so before each run everything a run could have written is
     removed: the workspace, the box's `~/.claude` in the launcher's state (settings, transcripts,

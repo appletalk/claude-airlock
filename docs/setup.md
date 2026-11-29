@@ -53,7 +53,8 @@ working in such a checkout should follow the same rule.
 make install-airlock
 ```
 
-It finishes by running `airlock doctor`, which checks the sandbox really works. Run it again to
+It finishes by running `airlock doctor`, which checks the sandbox really works, and an offline
+smoke test of the dev image's tools. Run it again to
 update. Details are in the README.
 
 ## 2. airlock-envoy
