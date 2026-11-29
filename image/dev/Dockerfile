@@ -85,7 +85,8 @@ ENV DEBIAN_FRONTEND=noninteractive
 # The base image's bare python3 (no pip, no venv) is what airlock's own helper scripts run
 # (`python3 -I`); everything a Python project needs on top of it is the python group.
 #
-# unzip: terraform, tflint, alloy and the PSScriptAnalyzer .nupkg ship as zips.
+# unzip: terraform, tflint, alloy and the PSScriptAnalyzer .nupkg ship as zips. xz-utils:
+# the shellcheck and Node tarballs are .tar.xz (it used to arrive with build-essential).
 # drill (ldnsutils) sits beside dnsutils' dig for hosts whose tooling standardizes on ldns.
 # acl (setfacl, getfacl): tools that render or check socket ACLs (airlock-envoy's parser suite)
 # need it on PATH. It grants nothing chmod can't: only a file's owner may change its ACL.
@@ -105,6 +106,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       sqlite3 \
       moreutils \
       zstd \
+      xz-utils \
       shfmt \
       unzip \
       ldnsutils \
@@ -210,6 +212,9 @@ RUN set -eu; \
 # running: it costs only disk until a project starts it with `airlock-pg-start`
 # (localhost:5432). envoy: luajit runs Lua written for Envoy's Lua filter (LuaJIT, Lua 5.1)
 # outside Envoy, for unit tests.
+# powershell: libicu76, which the PowerShell tarball needs at startup (.NET globalization)
+# and which used to arrive only with postgresql. The Debian name carries ICU's version, so a
+# Debian major bump renames it.
 # ssh: openssh-client for ssh-keygen (test keys, `-Y verify` of signed commits, offline) and
 # `ssh -G` (config checks). The box holds no key and no agent socket, and the firewall or
 # the proxy still decides what it can reach; ssh-keysign's setuid bit goes with the strip
@@ -223,6 +228,7 @@ RUN set -eux; \
     if airlock-group postgres; then pk="$pk postgresql postgresql-client"; fi; \
     if airlock-group envoy; then pk="$pk luajit"; fi; \
     if airlock-group ssh; then pk="$pk openssh-client"; fi; \
+    if airlock-group powershell; then pk="$pk libicu76"; fi; \
     [ -n "$pk" ] || exit 0; \
     apt-get update; \
     apt-get install -y --no-install-recommends $pk; \
@@ -537,7 +543,8 @@ RUN set -eux; \
     echo "14e634c828eb98efb9f40b2918ba90f139ed5eccdf663a2a747736d996995d60  /tmp/pssa.nupkg" | sha256sum -c -; \
     unzip -q /tmp/pssa.nupkg -d "$mod"; \
     rm -rf /tmp/pssa.nupkg "$mod/_rels" "$mod/package" "$mod/[Content_Types].xml"; \
-    chmod -R a+rX /usr/local/share/powershell
+    chmod -R a+rX /usr/local/share/powershell; \
+    POWERSHELL_TELEMETRY_OPTOUT=1 POWERSHELL_UPDATECHECK=Off pwsh -NoProfile -NonInteractive -Command '$PSVersionTable.PSVersion.ToString()'
 # pwsh phones home on startup (update check) and ships usage telemetry. In a box
 # those domains are blocked, so leaving them on buys a DNS/connect stall on every
 # single invocation and nothing else.
