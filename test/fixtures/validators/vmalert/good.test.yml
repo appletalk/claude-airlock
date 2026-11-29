@@ -1,5 +1,5 @@
-# Paths are relative to the directory vmalert-tool runs in (the fixtures root).
-rule_files: [vmalert/good.rules.yml]
+# rule_files are relative to this file (vmalert-tool resolves them from its directory).
+rule_files: [good.rules.yml]
 evaluation_interval: 1m
 tests:
   - interval: 1m

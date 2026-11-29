@@ -111,11 +111,20 @@ expect_fail "rejects an unknown sink field"               vector validate --no-e
 # vmalert checks MetricsQL, which promtool cannot (the good rule uses a MetricsQL-only
 # function); vmalert-tool runs rule unit tests like promtool test rules; amtool checks an
 # Alertmanager config.
+# The failing test must fail on its assertion, not because its rules did not load (a wrong
+# rule_files path also exits 1): a load error returns 0 here, which expect_fail reports.
+# shellcheck disable=SC2317,SC2329
+vmalert_test_fails() { command -v vmalert-tool >/dev/null || return 127
+                       local out rc; out="$(vmalert-tool unittest --files="$1" 2>&1)"; rc=$?
+                       if grep -qiE 'found no rule group|no such file|cannot (read|parse|load)' <<<"$out"; then
+                         echo "the rules did not load: $out"; return 0
+                       fi
+                       return "$rc"; }
 hdr "vmalert -dryRun, vmalert-tool unittest, amtool check-config" observability
 expect_ok   "vmalert -dryRun accepts MetricsQL rules"     vmalert -dryRun -rule=vmalert/good.rules.yml
 expect_fail "vmalert -dryRun rejects a broken expression" vmalert -dryRun -rule=vmalert/bad.rules.yml
 expect_ok   "vmalert-tool passes a passing rule test"     vmalert-tool unittest --files=vmalert/good.test.yml
-expect_fail "vmalert-tool fails a failing rule test"      vmalert-tool unittest --files=vmalert/bad.test.yml
+expect_fail "vmalert-tool fails a failing rule test"      vmalert_test_fails vmalert/bad.test.yml
 expect_ok   "amtool accepts a valid config"               amtool check-config alertmanager/good.yml
 expect_fail "amtool rejects an undefined receiver"        amtool check-config alertmanager/bad.yml
 

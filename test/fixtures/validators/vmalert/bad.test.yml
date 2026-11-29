@@ -1,5 +1,5 @@
 # Expects an alert that cannot fire (up is 1 throughout): the run must fail.
-rule_files: [vmalert/good.rules.yml]
+rule_files: [good.rules.yml]
 evaluation_interval: 1m
 tests:
   - interval: 1m
