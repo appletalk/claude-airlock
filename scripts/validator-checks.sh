@@ -12,13 +12,28 @@ set -uo pipefail
 FIXTURES="${1:-/fixtures}"
 fail=0
 ran=0
+skipped=0
 
-pass() { printf '  \033[32mok\033[0m    %s\n' "$1"; ran=$((ran + 1)); }
-bad()  { printf '  \033[31mFAIL\033[0m  %s\n' "$1"; fail=1; ran=$((ran + 1)); }
-hdr()  { printf '\n\033[1m%s\033[0m\n' "$1"; }
+# Optional groups (image/dev/groups): what this image was built with, one name per line.
+# A section of a group that was not built is skipped and SAYS so; the "groups" section
+# below checks the record against the image both ways, so a skip cannot hide a group that
+# is missing although listed, or present although not.
+# (Overridable only so the script itself can be tested outside an image.)
+GROUPS_FILE="${AIRLOCK_GROUPS_FILE:-/etc/airlock/groups}"
+CATALOG="${AIRLOCK_GROUPS_CATALOG:-/usr/share/claude-airlock/groups}"
+in_group() { grep -qxF -- "$1" "$GROUPS_FILE" 2>/dev/null; }
+on=1
+pass() { [ "$on" = 1 ] || return 0; printf '  \033[32mok\033[0m    %s\n' "$1"; ran=$((ran + 1)); }
+bad()  { [ "$on" = 1 ] || return 0; printf '  \033[31mFAIL\033[0m  %s\n' "$1"; fail=1; ran=$((ran + 1)); }
+# hdr <title> [group]: start a section; with a group that is not built, its checks are skipped.
+hdr()  { printf '\n\033[1m%s\033[0m\n' "$1"; on=1
+         if [ -n "${2:-}" ] && ! in_group "$2"; then
+           on=0; skipped=$((skipped + 1)); printf '  skipped: group %s is not in this image\n' "$2"
+         fi; }
 
 # expect_ok <label> <cmd...>   : the command must succeed
 expect_ok() {
+  [ "$on" = 1 ] || return 0
   local label="$1"; shift
   local out
   if out="$("$@" 2>&1)"; then
@@ -35,6 +50,7 @@ expect_ok() {
 # known-bad fixture for the wrong reason, so without this an uninstalled validator
 # reports ok on every negative check it has -- the assertion that cannot fail.
 expect_fail() {
+  [ "$on" = 1 ] || return 0
   local label="$1"; shift
   local out rc
   out="$("$@" 2>&1)"; rc=$?
@@ -54,33 +70,64 @@ work="$(mktemp -d)"
 cp -r "$FIXTURES"/. "$work"/
 cd "$work" || exit 1
 
-hdr "promtool (Prometheus config + rules)"
+# The record of what was built must match the image, both ways: a listed group's probe
+# exists, an unlisted one's does not (otherwise a skip above could hide a lie), and every
+# listed name is in the catalog.
+# shellcheck disable=SC2317,SC2329
+probe_present() { case "$1" in /*) [ -e "$1" ] ;; *) command -v "$1" >/dev/null ;; esac; }
+# shellcheck disable=SC2317,SC2329
+groups_match_image() { local g p bad=0
+                       [ -r "$GROUPS_FILE" ] && [ -r "$CATALOG" ] || { echo "no $GROUPS_FILE or $CATALOG"; return 1; }
+                       while read -r g; do
+                         awk -v g="$g" '!/^#/ && $1 == g { f = 1 } END { exit !f }' "$CATALOG" || { echo "listed but not in the catalog: $g"; bad=1; }
+                       done < "$GROUPS_FILE"
+                       while read -r g p _; do
+                         case "$g" in ''|'#'*) continue ;; esac
+                         if in_group "$g"; then probe_present "$p" || { echo "$g is listed, but $p is missing"; bad=1; }
+                         else ! probe_present "$p" || { echo "$g is not listed, but $p is present"; bad=1; }; fi
+                       done < "$CATALOG"
+                       return "$bad"; }
+hdr "groups (what this image was built with: $(paste -sd' ' "$GROUPS_FILE" 2>/dev/null))"
+expect_ok   "the record matches the image, both ways"   groups_match_image
+
+hdr "promtool (Prometheus config + rules)" observability
 expect_ok   "check config accepts a valid scrape config"  promtool check config prometheus/good.prometheus.yml
 expect_fail "check config rejects a bad duration"         promtool check config prometheus/bad.prometheus.yml
 expect_ok   "check rules accepts valid alerting rules"    promtool check rules prometheus/good.rules.yml
 expect_fail "check rules rejects invalid PromQL"          promtool check rules prometheus/bad.rules.yml
 
-hdr "terraform fmt (HCL syntax + formatting)"
+hdr "terraform fmt (HCL syntax + formatting)" terraform
 expect_ok   "fmt -check accepts formatted HCL"            terraform fmt -check -recursive terraform/good
 expect_fail "fmt -check rejects misformatted HCL"         terraform fmt -check terraform/bad-fmt.tf
 
-hdr "tflint (bundled terraform ruleset, no plugin download)"
+hdr "tflint (bundled terraform ruleset, no plugin download)" terraform
 expect_ok   "accepts a clean module"                      tflint --chdir=terraform/good
 expect_fail "flags unused declarations / deprecated interpolation" tflint --chdir=terraform/bad-lint
 
-hdr "vector validate --no-environment"
+hdr "vector validate --no-environment" observability
 expect_ok   "accepts a valid topology"                    vector validate --no-environment vector/good.yaml
 expect_fail "rejects an unknown sink field"               vector validate --no-environment vector/bad.yaml
 
-hdr "otelcol-contrib validate (Collector config load + component Validate, offline)"
+# vmalert checks MetricsQL, which promtool cannot (the good rule uses a MetricsQL-only
+# function); vmalert-tool runs rule unit tests like promtool test rules; amtool checks an
+# Alertmanager config.
+hdr "vmalert -dryRun, vmalert-tool unittest, amtool check-config" observability
+expect_ok   "vmalert -dryRun accepts MetricsQL rules"     vmalert -dryRun -rule=vmalert/good.rules.yml
+expect_fail "vmalert -dryRun rejects a broken expression" vmalert -dryRun -rule=vmalert/bad.rules.yml
+expect_ok   "vmalert-tool passes a passing rule test"     vmalert-tool unittest --files=vmalert/good.test.yml
+expect_fail "vmalert-tool fails a failing rule test"      vmalert-tool unittest --files=vmalert/bad.test.yml
+expect_ok   "amtool accepts a valid config"               amtool check-config alertmanager/good.yml
+expect_fail "amtool rejects an undefined receiver"        amtool check-config alertmanager/bad.yml
+
+hdr "otelcol-contrib validate (Collector config load + component Validate, offline)" otelcol
 expect_ok   "accepts a valid pipeline"                    otelcol-contrib validate --config=otelcol/good.yaml
 expect_fail "rejects an unknown processor field"          otelcol-contrib validate --config=otelcol/bad.yaml
 
-hdr "envoy --mode validate (Envoy config schema, offline)"
+hdr "envoy --mode validate (Envoy config schema, offline)" envoy
 expect_ok   "accepts a valid static config"               envoy --mode validate -c envoy/good.yaml
 expect_fail "rejects an unknown route field"              envoy --mode validate -c envoy/bad.yaml
 
-hdr "luajit (Lua for Envoy's Lua filter, run outside it)"
+hdr "luajit (Lua for Envoy's Lua filter, run outside it)" envoy
 expect_ok   "runs a valid chunk"                          luajit lua/good.lua
 expect_fail "refuses a syntax error"                      luajit lua/bad.lua
 
@@ -88,13 +135,13 @@ hdr "acl (setfacl, getfacl on PATH)"
 expect_ok   "setfacl runs"                                setfacl --version
 expect_ok   "getfacl runs"                                getfacl --version
 
-hdr "alloy fmt / validate (Alloy syntax + component schema)"
+hdr "alloy fmt / validate (Alloy syntax + component schema)" alloy
 expect_ok   "fmt -t accepts formatted config"             alloy fmt -t alloy/good.alloy
 expect_fail "fmt -t rejects misformatted config"          alloy fmt -t alloy/bad-fmt.alloy
 expect_ok   "validate accepts a valid component graph"    alloy validate alloy/good.alloy
 expect_fail "validate rejects an unknown attribute"       alloy validate alloy/bad.alloy
 
-hdr "ansible-lint (offline, ANSIBLE_LINT_NODEPS=1)"
+hdr "ansible-lint (offline, ANSIBLE_LINT_NODEPS=1)" ansible
 expect_ok   "accepts a clean play"                        ansible-lint --offline ansible/good.yml
 expect_fail "flags an unnamed, non-FQCN task"             ansible-lint --offline ansible/bad.yml
 
@@ -105,7 +152,7 @@ expect_fail "flags an unnamed, non-FQCN task"             ansible-lint --offline
 # are not checked by anything offline: ansible-lint's args rule skips PowerShell modules.
 # ansible-doc and ansible-lint both exit 0 on a module they cannot find, so those two
 # checks assert on the output instead of the exit status.
-hdr "ansible.windows collection (offline)"
+hdr "ansible.windows collection (offline)" ansible
 # Invoked indirectly through expect_ok, which shellcheck cannot follow.
 # shellcheck disable=SC2317,SC2329
 {
@@ -123,16 +170,26 @@ expect_ok   "syntax-check rejects an unknown win_* module"      unresolved ansib
 expect_ok   "ansible-doc reads win_file's options"              doc_options ansible.windows.win_file
 expect_ok   "ansible-lint resolves and passes a Windows play"   lint_resolves ansible/windows-good.yml
 
+# shellcheck disable=SC2317,SC2329
+collection_lists() { command -v ansible-doc >/dev/null || return 127
+                     ansible-doc -l "$1" 2>/dev/null | grep -q "^$1\."; }
+hdr "more Ansible collections (offline)" ansible-collections
+expect_ok   "syntax-check resolves a module from each collection" ansible-playbook --syntax-check ansible/collections-good.yml
+expect_ok   "syntax-check rejects an unknown module"              unresolved ansible/collections-bad-module.yml community.general.doesnotexist
+expect_ok   "ansible-doc lists vmware.vmware's modules"            collection_lists vmware.vmware
+
 # PSScriptAnalyzer reports findings as OBJECTS and still exits 0, so exit status
 # is meaningless here -- assert on the finding count instead.
-hdr "PSScriptAnalyzer"
+hdr "PSScriptAnalyzer" powershell
 pssa() { pwsh -NoProfile -NonInteractive -Command "@(Invoke-ScriptAnalyzer -Path '$1').Count"; }
-if n="$(pssa powershell/good.ps1 2>&1)" && [ "$n" = "0" ]; then
+if [ "$on" = 0 ]; then :
+elif n="$(pssa powershell/good.ps1 2>&1)" && [ "$n" = "0" ]; then
   pass "clean script yields 0 findings"
 else
   bad "clean script yielded '$n' (expected 0)"
 fi
-if n="$(pssa powershell/bad.ps1 2>&1)" && [ "${n:-0}" -gt 0 ] 2>/dev/null; then
+if [ "$on" = 0 ]; then :
+elif n="$(pssa powershell/bad.ps1 2>&1)" && [ "${n:-0}" -gt 0 ] 2>/dev/null; then
   pass "aliased/unused-variable script yields $n findings"
 else
   bad "known-bad script yielded '$n' findings (expected > 0) -- rules not loaded?"
@@ -148,11 +205,11 @@ hdr "bats (shell test runner)"
 expect_ok   "a passing suite passes"                bats bats/good.bats
 expect_fail "a FAILING suite is reported as failed" bats bats/bad.bats
 
-# Image conversion backs `airlock paste`: WSLg offers BMP only, and the Claude API
-# takes PNG/JPEG/GIF/WebP. Exit status alone is not enough -- a converter that exits
+# Image conversion lets an agent make and verify images (`airlock paste` itself converts on
+# the host). Exit status alone is not enough -- a converter that exits
 # 0 having written garbage is exactly the failure that matters -- so each check also
 # asserts the PNG magic bytes of what was actually produced.
-hdr "image conversion (BMP -> PNG, for airlock paste)"
+hdr "image conversion (BMP -> PNG; ImageMagick, Pillow)" images
 # Asserting the OUTPUT's magic bytes, not just the exit status: a converter that
 # exits 0 having written garbage is the failure mode that matters here.
 # Invoked indirectly through expect_ok/expect_fail's "$@", which shellcheck cannot
@@ -185,7 +242,7 @@ expect_fail "Pillow rejects a non-image"       pil_open image/not-an-image.bmp
 # Distro Python modules baked in so ad-hoc scripts work with minimal egress. Each check
 # exercises the compiled part, not just the package wrapper: the cryptography OpenSSL
 # binding and openpyxl's lxml, which it loads lazily.
-hdr "distro python modules (no PyPI needed)"
+hdr "distro python modules (no PyPI needed)" python
 expect_ok   "cryptography binding loads"       python3 -c 'from cryptography.hazmat.primitives.asymmetric import rsa; rsa.generate_private_key(public_exponent=65537, key_size=2048)'
 expect_ok   "requests imports"                 python3 -c 'import requests'
 expect_ok   "openpyxl builds a workbook"       python3 -c 'import lxml.etree, openpyxl; openpyxl.Workbook()'
@@ -217,7 +274,7 @@ uv_no_python_download() { command -v uv >/dev/null || return 127
 # shellcheck disable=SC2317,SC2329
 pytest_bad_is_a_test_failure() { python3 -m pytest -q -p no:cacheprovider python/test_bad.py >/dev/null 2>&1
                                  [ "$?" -ne 1 ]; }   # 1 = a test failed; 2-5 are usage/collection errors
-hdr "python test tooling (pytest, mypy, Hypothesis, uv)"
+hdr "python test tooling (pytest, mypy, Hypothesis, uv)" python
 expect_ok   "pytest passes a passing test"     python3 -m pytest -q -p no:cacheprovider python/test_good.py
 expect_fail "pytest fails a failing test (exit 1, not a usage error)" pytest_bad_is_a_test_failure
 # mypy and Hypothesis are the distro's too. mypy must reject a real type error (exit 1),
@@ -240,10 +297,69 @@ expect_ok   "UV_PYTHON_DOWNLOADS is never"     test "${UV_PYTHON_DOWNLOADS:-}" =
 expect_ok   "uv builds a venv offline on the image's python" uv_venv_offline
 expect_fail "uv refuses a python it would download (UV_PYTHON_DOWNLOADS=never)" uv_no_python_download
 
+# The wheel groups (image/dev/Dockerfile, "Python wheel groups"): a project venv must
+# install a set's whole lock from it with no index, through pip and through uv, and import
+# what the set is there for. The negative halves: a package that is not in it must fail to
+# install through uv --offline, without reaching for an index, and the system python must
+# not see it (wheels only, never on sys.path).
+# wheel_imports <set> <python>: what each set is for (a new set adds its line here).
+# shellcheck disable=SC2317,SC2329
+wheel_imports() { case "$1" in
+                    vsphere) "$2" -c 'import pyVmomi, vmware.vapi
+from pyVmomi import vim
+assert vim.VirtualMachine' ;;
+                    mcp) "$2" -c 'import mcp
+from mcp.server.mcpserver import MCPServer' ;;
+                    build) "$2" -c 'import hatchling.build, setuptools.build_meta, flit_core.buildapi, poetry.core.masonry.api, setuptools_scm, uv_build, wheel' ;;
+                    *) echo "no import check for wheel set $1 (scripts/validator-checks.sh)"; return 1 ;;
+                  esac; }
+# shellcheck disable=SC2317,SC2329
+wheels_pip_install() { local w="/opt/python-wheels/$1" t rc; t="$(mktemp -d)" || return 1
+                       python3 -m venv "$t/v" \
+                         && "$t/v/bin/pip" install -q --no-cache-dir --no-index --require-hashes \
+                              --find-links "$w" -r "$w/requirements.txt" \
+                         && "$t/v/bin/pip" check && wheel_imports "$1" "$t/v/bin/python"
+                       rc=$?; rm -rf "$t"; return "$rc"; }
+# shellcheck disable=SC2317,SC2329
+wheels_uv_install() { local w="/opt/python-wheels/$1" t rc; t="$(mktemp -d)" || return 1
+                      UV_CACHE_DIR="$t/cache" uv venv --offline -q "$t/v" \
+                        && VIRTUAL_ENV="$t/v" UV_CACHE_DIR="$t/cache" uv pip install -q --offline \
+                             --find-links "$w" -r "$w/requirements.txt" \
+                        && wheel_imports "$1" "$t/v/bin/python"
+                      rc=$?; rm -rf "$t"; return "$rc"; }
+# Through uv, the documented path that has no --no-index: --offline alone must refuse a
+# package the set lacks, at once, rather than try an index (this runs behind the firewall,
+# where a try would hang or fail slowly; the timeout catches a hang).
+# shellcheck disable=SC2317,SC2329
+wheels_refuse_missing() { local t rc out; t="$(mktemp -d)" || return 1
+                          # a missing uv stays 127 (expect_fail's not-installed guard); any other venv
+                          # failure or hang is a failure of this check, never a pass
+                          UV_CACHE_DIR="$t/cache" timeout 60 uv venv --offline -q "$t/v" \
+                            || { rc=$?; rm -rf "$t"; [ "$rc" = 127 ] && return 127; echo "uv venv failed ($rc)"; return 0; }
+                          out="$(VIRTUAL_ENV="$t/v" UV_CACHE_DIR="$t/cache" timeout 60 uv pip install -q --offline \
+                                   --find-links "/opt/python-wheels/$1" airlock-no-such-package 2>&1)"
+                          rc=$?; rm -rf "$t"
+                          if [ "$rc" -eq 124 ]; then echo "uv hung instead of refusing offline"; return 0; fi
+                          # the refusal must be uv's offline one, not a failed attempt at an index
+                          if grep -qiE 'failed to fetch|error sending request|https?://' <<<"$out" \
+                             || ! grep -qi 'network was disabled' <<<"$out"; then
+                            echo "uv did not refuse offline: $out"; return 0
+                          fi
+                          return "$rc"; }
+# shellcheck disable=SC2317,SC2329
+system_python_blind() { case "$1" in vsphere) python3 -c 'import pyVmomi' ;; mcp) python3 -c 'import mcp' ;; build) python3 -c 'import hatchling' ;; *) return 0 ;; esac; }
+while read -r s; do
+  hdr "python-$s wheels (offline installs from /opt/python-wheels/$s)" "python-$s"
+  expect_ok   "pip installs the whole lock into a venv offline"   wheels_pip_install "$s"
+  expect_ok   "uv installs the whole lock into a venv offline"    wheels_uv_install "$s"
+  expect_fail "a package not in the set fails to install"         wheels_refuse_missing "$s"
+  expect_fail "the system python does not see the set"            system_python_blind "$s"
+done < <(awk '!/^#/ && $1 ~ /^python-/ { sub(/^python-/, "", $1); print $1 }' "$CATALOG" 2>/dev/null)
+
 # The infra clients' offline halves (image/dev/Dockerfile, "Infra clients"). Each client
 # is otherwise only useful against an endpoint a project grants, so these are the parts
 # that must work at minimal egress - and, like the validators, must reject bad input.
-hdr "infra clients, offline halves (kubectl, helm, sops)"
+hdr "infra clients, offline halves (kubectl, helm, sops)" kubernetes
 expect_ok   "kubectl kustomize builds a valid overlay"      kubectl kustomize kustomize/good
 expect_fail "kubectl kustomize rejects a missing resource"  kubectl kustomize kustomize/bad
 expect_ok   "helm lint accepts a valid chart"               helm lint helm/good
@@ -259,9 +375,24 @@ expect_ok   "sops filestatus reports an encrypted file"     sops_status sops/enc
 expect_ok   "sops filestatus reports a plaintext file"      sops_status sops/plain.yaml false
 expect_fail "sops filestatus does not call plaintext encrypted" sops_status sops/plain.yaml true
 # No offline mode to exercise: these only prove the binaries are present and run.
+hdr "Forgejo CLIs (gt, fj)" forgejo
 expect_ok   "gt runs"                                       gt --version
 expect_ok   "fj runs"                                       fj version
+hdr "drill"
 expect_ok   "drill runs"                                    drill -v
+
+# ssh: the offline halves only. ssh-keygen makes and fingerprints a key; ssh -G parses a
+# config and must refuse an unknown option. Nothing connects anywhere.
+# shellcheck disable=SC2317,SC2329
+sshkey_roundtrip() { command -v ssh-keygen >/dev/null || return 127
+                     local t rc; t="$(mktemp -d)" || return 1
+                     ssh-keygen -q -t ed25519 -N '' -C smoke -f "$t/k" && ssh-keygen -l -f "$t/k.pub" >/dev/null
+                     rc=$?; rm -rf "$t"; return "$rc"; }
+hdr "ssh (ssh-keygen, ssh -G)" ssh
+expect_ok   "ssh-keygen makes and fingerprints a key"       sshkey_roundtrip
+expect_fail "ssh-keygen rejects a file that is no key"      ssh-keygen -l -f ssh/bad_config
+expect_ok   "ssh -G parses a valid config"                  ssh -G -F ssh/good_config example
+expect_fail "ssh -G rejects an unknown option"              ssh -G -F ssh/bad_config example
 
 # Developer tools: dev's, not the base's (image/Dockerfile keeps them out). A local round
 # trip, no remote. Invoked through "$@"; 127 when git is absent, as for sops above.
@@ -278,18 +409,22 @@ rsync_roundtrip() { command -v rsync >/dev/null || return 127
                     mkdir -p "$t/src/sub" && printf 'x\n' > "$t/src/sub/f" \
                       && rsync -a "$t/src/" "$t/dst/" && cmp -s "$t/src/sub/f" "$t/dst/sub/f"
                     rc=$?; rm -rf "$t"; return "$rc"; }
-hdr "developer tools (git, rg, gh, make, rsync)"
+hdr "developer tools (git, rg, make, rsync)"
 expect_ok   "git commits in a fresh repo"                   git_roundtrip
 expect_ok   "rg finds a pattern"                            rg -q -F 'printf' shell/good.sh
 expect_fail "rg reports no match"                           rg -q -F 'no-such-string-in-this-file' shell/good.sh
-expect_ok   "gh runs"                                       gh --version
 expect_ok   "make runs"                                     make --version
 expect_ok   "rsync copies a tree"                           rsync_roundtrip
 
-hdr "runtimes (node, pwsh)"
+hdr "gh" github
+expect_ok   "gh runs"                                       gh --version
+
+hdr "node" node
 expect_ok   "node runs a script"                            node node/good.js
 expect_fail "node --check rejects a syntax error"           node --check node/bad.js
 expect_ok   "npm runs"                                      npm --version
+
+hdr "pwsh" powershell
 expect_ok   "pwsh runs a script"                            pwsh -NoProfile -NonInteractive -File powershell/good.ps1
 expect_fail "pwsh rejects a parse error"                    pwsh -NoProfile -NonInteractive -File powershell/parse-error.ps1
 
@@ -302,7 +437,7 @@ expect_fail "pwsh rejects a parse error"                    pwsh -NoProfile -Non
 go_toolchain_local() { command -v go >/dev/null || return 127
                        local out; ! out="$(timeout 20 go build -C go/newer . 2>&1)" \
                          && grep -qF 'GOTOOLCHAIN=local' <<<"$out"; }
-hdr "go (test, fuzz, vet, GOTOOLCHAIN=local)"
+hdr "go (test, fuzz, vet, GOTOOLCHAIN=local)" go
 expect_ok   "go test passes a stdlib-only module"           go test -C go/good ./...
 expect_ok   "go test -fuzz runs a fuzz target"              go test -C go/good -run '^$' -fuzz '^FuzzAdd$' -fuzztime 3s .
 expect_ok   "go vet accepts a clean module"                 go vet -C go/good ./...
@@ -311,7 +446,7 @@ expect_ok   "a go.mod newer than the toolchain is refused, no download" go_toolc
 
 # airlock-pg-start is this repo's own script, so it gets a real round trip: start the
 # cluster over loopback (behind the raised firewall) and run a query through it.
-hdr "PostgreSQL (airlock-pg-start)"
+hdr "PostgreSQL (airlock-pg-start)" postgres
 expect_ok   "airlock-pg-start brings a server up"           airlock-pg-start
 expect_ok   "psql runs a query over 127.0.0.1"              psql -h 127.0.0.1 -U postgres -tAc 'select 1'
 expect_fail "psql reports a failing query"                  psql -h 127.0.0.1 -U postgres -v ON_ERROR_STOP=1 -tAc 'select no_such_column'
@@ -320,13 +455,13 @@ expect_fail "psql reports a failing query"                  psql -h 127.0.0.1 -U
 # commands must NOT quietly appear to work. The firewall DROPs (does not reject),
 # so these hang rather than fail fast -- hence the timeout, which is also why
 # ANSIBLE_LINT_NODEPS is set in the image rather than left to each project.
-hdr "out-of-scope commands do not succeed offline"
+hdr "out-of-scope commands do not succeed offline" terraform
 expect_fail "terraform init cannot reach the provider registry" \
   timeout 20 terraform init -backend=false -input=false terraform/good
 
 hdr ""
 if [ "$fail" -eq 0 ]; then
-  printf '\033[32mall %d validator checks passed\033[0m -- offline, at minimal egress.\n' "$ran"
+  printf '\033[32mall %d validator checks passed\033[0m -- offline, at minimal egress (%d sections skipped: groups not in this image).\n' "$ran" "$skipped"
 else
   printf '\033[31mvalidator checks failed\033[0m -- see above.\n'
 fi

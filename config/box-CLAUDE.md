@@ -39,18 +39,36 @@ guidance.
   connection refused, a 403 from the proxy, a name that won't resolve) is the sandbox by design,
   not an outage: report it plainly, naming the host, and don't retry another way. Only the
   human can widen it, on the host; say what you need and why.
-- **Tools:** Python 3.13 (with pytest, mypy, Hypothesis, and uv, which uses it and never
-  downloads another), Node 24, PowerShell 7, bash (not zsh); if a project pins another
-  version, flag it rather than force it. Offline linters for config: `promtool check`/`test
-  rules`, `terraform fmt -check`, `tflint`, `ansible-lint`, `vector validate --no-environment`,
-  `otelcol-contrib validate --config`, `Invoke-ScriptAnalyzer` (for Windows PowerShell 5.1, its
+- **Tools:** the image is built from optional groups; `cat /etc/airlock/groups` lists the ones
+  this box has, and a tool from a group not listed is not here: say so, don't install it.
+  Core, always: git, make, vim/neovim, ripgrep, shfmt, `shellcheck`, `bats`, drill, rsync,
+  bash (not zsh). By group: `python` (Python 3.13 with pip, venv, pytest, mypy, Hypothesis,
+  and uv, which uses it and never downloads another), `node` (Node 24), `go`, `powershell`
+  (PowerShell 7, `Invoke-ScriptAnalyzer`; for Windows PowerShell 5.1, its
   `PSUseCompatibleSyntax` and `PSUseCompatibleCommands` against
-  `win-48_x64_10.0.17763.0_5.1.17763.316_x64_4.0.30319.42000_framework`), `shellcheck`, `bats`;
-  `magick` and Pillow to verify an image you made. Anything that downloads a dependency graph
-  first (`terraform init`/`validate`, `tflint --init`, `ansible-galaxy collection install`,
-  bare `vector validate`) is excluded by design: say which check didn't run and why, and report
-  what did ("terraform fmt clean; validate not run (no providers)").
+  `win-48_x64_10.0.17763.0_5.1.17763.316_x64_4.0.30319.42000_framework`), `kubernetes`
+  (kubectl, helm, sops), `github` (gh), `forgejo` (gt, fj), `images` (`magick` and Pillow, to
+  verify an image you made), `build-tools` (cc), `ssh` (`ssh-keygen`, `ssh -G`; no keys). If a
+  project pins another version, flag it rather than force it. Offline linters for config:
+  `promtool check`/`test rules`, `vector validate --no-environment`, `vmalert -dryRun`,
+  `vmalert-tool unittest` and `amtool check-config` (`observability`), `terraform fmt -check`
+  and `tflint` (`terraform`), `ansible-lint` (`ansible`; more collections with
+  `ansible-collections`), `alloy fmt`/`validate` (`alloy`), `otelcol-contrib validate
+  --config` (`otelcol`), `envoy --mode validate` and luajit (`envoy`). Anything that downloads
+  a dependency graph first (`terraform init`/`validate`, `tflint --init`, `ansible-galaxy
+  collection install`, bare `vector validate`) is excluded by design: say which check didn't
+  run and why, and report what did ("terraform fmt clean; validate not run (no providers)").
+- **Python without PyPI:** a `python-<set>` group holds wheels in `/opt/python-wheels/<set>`
+  (`python-vsphere`: vcf-sdk with pyvmomi; `python-mcp`: mcp; `python-build`: the build
+  backends an editable install needs). Build the project's `.venv` from them: `pip install
+  --no-index --find-links /opt/python-wheels/<set> ...` or `uv pip install --offline
+  --find-links /opt/python-wheels/<set> ...`. A script that makes its own uv venvs runs
+  unchanged with `UV_OFFLINE=1 UV_FIND_LINKS=/opt/python-wheels/<a>,/opt/python-wheels/<b>`
+  (comma-separated); `uv sync` from a `uv.lock` that names PyPI does not use them (per uv's
+  docs; unverified here). A package in no set is a missing input to report, not a reason to
+  reach for PyPI.
 - **Playwright** (the `:playwright` image only): Chromium at `$PLAYWRIGHT_BROWSERS_PATH`, launched
   with `--no-sandbox --disable-dev-shm-usage`, against the app on `localhost`.
-- **PostgreSQL** is installed, not running: `airlock-pg-start` brings it up on `localhost:5432`
-  (superuser `postgres`, trust auth, gone with the box); check with `pg_isready`.
+- **PostgreSQL** (the `postgres` group) is installed, not running: `airlock-pg-start` brings
+  it up on `localhost:5432` (superuser `postgres`, trust auth, gone with the box); check with
+  `pg_isready`.

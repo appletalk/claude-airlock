@@ -1,0 +1,4 @@
+Host example
+  HostName example.invalid
+  User alice
+  Port 2222

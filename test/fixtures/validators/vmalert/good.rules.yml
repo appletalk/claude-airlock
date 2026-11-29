@@ -1,0 +1,11 @@
+groups:
+  - name: example
+    rules:
+      - alert: InstanceDown
+        # range_median is MetricsQL only: promtool would reject this expression.
+        expr: range_median(up) == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: Instance is down

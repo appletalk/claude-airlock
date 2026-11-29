@@ -54,7 +54,9 @@ make bench-runtime                 # in a checkout
 bash ~/.local/share/claude-airlock/current/scripts/bench-runtime.sh    # an installed copy
 ```
 
-It starts boxes the way the launcher starts a proxy-mode box and times the same work under
+It needs a `:dev` built with the `node`, `python` and `postgres` groups
+([images.md](images.md#optional-groups)); without them those workloads read "fail". It
+starts boxes the way the launcher starts a proxy-mode box and times the same work under
 crun and under each gVisor platform this host can run:
 
 | Variant | When |

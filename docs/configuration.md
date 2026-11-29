@@ -45,6 +45,7 @@ see [dedicated-user.md](dedicated-user.md)).
 | `AIRLOCK_EXTRA_MOUNTS` | empty | Operator-only shared directories (`DIR:ro` / `DIR:rw`). Also read from the launching environment. See [dedicated-user.md](dedicated-user.md). |
 | `AIRLOCK_CA_DIR` | `/etc/claude-airlock/ca` | Where the install takes the images' CA certificates from (root's all the way up; `clone`: the clone's `image/certs/`, without root). See [images.md](images.md#corporate-or-internal-ca-certificates). |
 | `AIRLOCK_CA_REQUIRED` | empty | `1`: an install with no CA certificate from the host's directory is an error. |
+| `AIRLOCK_GROUPS_FILE` | `/etc/claude-airlock/groups` | Which optional groups the dev image is built with. See [Optional image groups](#optional-image-groups). |
 | `AIRLOCK_MANAGED_SETTINGS` | empty | A Claude Code managed-settings drop-in for every box. See [dedicated-user.md](dedicated-user.md). |
 
 Environment only (refused, or not read, from the config file):
@@ -54,6 +55,32 @@ Environment only (refused, or not read, from the config file):
 | `AIRLOCK_TMP_BASE` | Moves the scratch base from `/tmp/airlock-<user>`. Set in the config file it stops the launch, because the host `claude` wrapper reads only the environment. See [scratch-and-pastes.md](scratch-and-pastes.md). |
 | `AIRLOCK_CONFIG` | Path of the host config file. |
 | `CLAUDE_CODE_VERSION` | For `make install-airlock`: `stable`, or a specific `x.y.z`, instead of the latest release. |
+
+## Optional image groups
+
+The host decides which [optional groups](images.md#optional-groups) `make install-airlock`
+builds into `:dev`, in one file: `/etc/claude-airlock/groups` (or the path in
+`AIRLOCK_GROUPS_FILE`). Without the file, `:dev` is core only.
+
+```
+# /etc/claude-airlock/groups
+all
+-alloy          # every group but these two
+-otelcol
+```
+
+- One or more words per line: `all` (every group in the catalog), a group name, or `-name`
+  to drop one, applied in order. `#` starts a comment.
+- Only names in `image/dev/groups` are accepted. An unknown name, or a group selected
+  without a group it needs (`python-mcp` without `python`), stops the install before
+  anything is built.
+- The file changes what every box carries, so it gets the same rules as the CA directory:
+  root's all the way up, no link in its path, writable by no one else. Deploy it with the
+  host's own config, like the CA certificates.
+- The install prints the set it builds (`groups -> dev image ...`). The image records the
+  set in `/etc/airlock/groups` and in the label `org.claude-airlock.groups`.
+- A bundle's images keep the set they were built with; `install-bundle` does not read the
+  file.
 
 ## Project config: `<project>/.airlock/config`
 

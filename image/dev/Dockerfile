@@ -1,11 +1,13 @@
-# claude-airlock dev base (layer 1) - the base plus the developer tools (git, gh, make,
-# an editor and pager, ripgrep), the language runtimes most projects need to actually run
-# (Python, Node.js, Go, PowerShell, a C build toolchain), and the config validators that lint
-# infrastructure-as-code offline.
+# claude-airlock dev base (layer 1) - the base plus a small core of developer tools (git,
+# make, an editor and pager, ripgrep, shellcheck, bats), and the OPTIONAL GROUPS the host
+# selects (image/dev/groups; see "Optional groups" below): language runtimes (Python, Node.js,
+# Go, PowerShell, a C build toolchain), infra clients, the config validators that lint
+# infrastructure-as-code offline, PostgreSQL and Python wheel sets.
 #
 # This is the default image for real work. Toolchains that need to DOWNLOAD a
 # per-project dependency graph before they can do anything (Terraform providers,
-# Ansible collections other than ansible.windows, tflint ruleset plugins) are
+# Ansible collections beyond ansible.windows and the ansible-collections group's set, tflint
+# ruleset plugins) are
 # deliberately NOT enabled here:
 # see the "config validators" section below for exactly what is and is not in
 # scope. Genuinely heavy, specialized stacks (Playwright browsers) still go in
@@ -28,10 +30,18 @@ FROM ${BASE_IMAGE} AS claude
 # build. Bump: ENVOY_VERSION, and the key only if the maintainers rotate it.
 FROM ${OS_IMAGE} AS envoy
 USER root
+# Built only for the envoy group (see "Optional groups" below); /out always exists, so the
+# COPY --from=envoy further down has something to copy either way. The download and its
+# checks happen in a scratch directory: /out holds only the verified binary (and .keep),
+# since the final stage copies /out whole. (A change of the group selection reruns this
+# stage too; it is rare, and the group layers below rerun on it anyway.)
+ARG AIRLOCK_GROUPS=""
 ARG ENVOY_VERSION=1.40.2
 ARG ENVOY_KEY_FPR=0AFCE836BA4D1D35763C8523D8CDC3750181F31F
 COPY envoy-release-key.asc /tmp/envoy-release-key.asc
 RUN set -eux; \
+    mkdir -p /out; touch /out/.keep; \
+    case " ${AIRLOCK_GROUPS} " in *" envoy "*) ;; *) exit 0 ;; esac; \
     apt-get update; apt-get install -y --no-install-recommends gnupg; apt-get clean; \
     case "$(dpkg --print-architecture)" in \
       amd64) earch=x86_64 ;; \
@@ -43,7 +53,7 @@ RUN set -eux; \
     export GNUPGHOME="$(mktemp -d)"; \
     gpg --batch --quiet --import /tmp/envoy-release-key.asc; \
     gpg --batch --with-colons --fingerprint | awk -F: '$1 == "fpr" { print $10; exit }' | grep -qx "$ENVOY_KEY_FPR"; \
-    mkdir /out; cd /out; \
+    cd "$(mktemp -d)"; \
     curl -fsSL -o checksums.txt.asc "$url/checksums.txt.asc"; \
     curl -fsSL -o "$bin" "$url/$bin"; \
     gpg --batch --status-fd 1 --verify checksums.txt.asc 2>/dev/null > status; \
@@ -62,50 +72,27 @@ FROM ${OS_IMAGE}
 USER root
 ENV DEBIAN_FRONTEND=noninteractive
 
-# Every Debian package the dev image adds, in ONE layer (one index fetch, one snapshot of
-# the archive). What each group is for:
+# Every Debian package of the CORE dev image, in ONE layer (one index fetch, one snapshot of
+# the archive). Packages that belong to an optional group come in with the groups' apt
+# layer below ("Optional groups").
 #
-# Developer tools: git, gh, make, less, vim, neovim, zsh, ripgrep. The base keeps only what runs
+# Developer tools: git, make, less, vim, neovim, zsh, ripgrep. The base keeps only what runs
 # Claude Code and the airlock machinery, so these come in here. git must stay in this
 # layer: the bats install below clones with it. Small helpers beside them: xxd, file, tree,
 # sqlite3, moreutils (sponge, ts), zstd, shfmt. None is setuid: each runs with the user's
-# own rights. Lua is luajit's (below); neovim embeds its own.
+# own rights. neovim embeds its own Lua (luajit is the envoy group's).
 #
-# Python + a C/C++ build toolchain (many pip packages compile native extensions).
-# python3-yaml + yamllint are the DISTRO packages (not pip), so they need no PyPI
-# egress and match the system python — they cover the near-universal "parse/lint
-# YAML" need (pre-commit hooks, config/registry scripts) that would otherwise force
-# a project to open PyPI just to `import yaml`. cryptography, requests, openpyxl and
-# jinja2 are here for the same reason: ad-hoc scripts reach for them constantly, and a box
-# with minimal egress cannot pip install them (an ad-hoc venv sees them with
-# `python3 -m venv --system-site-packages`). pytest (python3-pytest) is the distro's
-# too, so a project's test suite runs at minimal egress when it needs nothing beyond
-# these; so are the type checker mypy (trixie's 1.15, the compiled build) and Hypothesis
-# (python3-hypothesis, property-based tests under pytest). A project that pins a newer
-# mypy keeps it in its own venv. This is for ubiquitous system-level tooling only;
-# project-specific deps still go in the project's own venv (which, being isolated, won't see these unless
-# it needs `airlock egress pypi`).
-#
-# ImageMagick and Pillow back `airlock paste`: WSLg offers BMP, the Claude API takes
-# PNG/JPEG/GIF/WebP, so without a converter a paste on that platform fails. They also
-# let an agent generate image fixtures and VERIFY what it produced (real format, real
-# dimensions) rather than trusting a file it just wrote.
-#
-# PostgreSQL (server + client) for projects with DB-backed tests. Present but NOT
-# running — it costs only disk until a project starts it on demand with
-# `airlock-pg-start` (localhost:5432). Postgres is the only DB in the stack, so it
-# lives in the dev base rather than a separate opt-in image.
+# The base image's bare python3 (no pip, no venv) is what airlock's own helper scripts run
+# (`python3 -I`); everything a Python project needs on top of it is the python group.
 #
 # unzip: terraform, tflint, alloy and the PSScriptAnalyzer .nupkg ship as zips.
 # drill (ldnsutils) sits beside dnsutils' dig for hosts whose tooling standardizes on ldns.
-# luajit runs Lua written for Envoy's Lua filter (LuaJIT, Lua 5.1) outside Envoy: unit tests.
 # acl (setfacl, getfacl): tools that render or check socket ACLs (airlock-envoy's parser suite)
 # need it on PATH. It grants nothing chmod can't: only a file's owner may change its ACL.
 # rsync: deploy scripts and their tests copy trees with it (local copies only: a box
 # reaches no remote rsync or ssh host at minimal egress).
 RUN apt-get update && apt-get install -y --no-install-recommends \
       git \
-      gh \
       make \
       less \
       vim \
@@ -119,32 +106,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       moreutils \
       zstd \
       shfmt \
-      python3 \
-      python3-pip \
-      python3-venv \
-      python3-dev \
-      python-is-python3 \
-      python3-yaml \
-      yamllint \
-      python3-cryptography \
-      python3-requests \
-      python3-openpyxl \
-      python3-jinja2 \
-      python3-pytest \
-      mypy \
-      python3-hypothesis \
-      build-essential \
-      pkg-config \
-      imagemagick \
-      python3-pil \
-      postgresql \
-      postgresql-client \
       unzip \
       ldnsutils \
-      luajit \
       acl \
       rsync \
     && apt-get clean && rm -rf /var/lib/apt/lists/*
+# Core, so it can say plainly when the postgres group is not in this image.
 COPY airlock-pg-start /usr/local/bin/airlock-pg-start
 RUN chmod 0555 /usr/local/bin/airlock-pg-start
 
@@ -183,7 +150,114 @@ RUN set -eux; \
     rm -rf /tmp/bats; \
     shellcheck --version; bats --version
 
-# Node.js 24 from the official multi-distro binary tarball (nodejs.org), NOT apt
+# ============================================================================
+# Optional groups
+# ============================================================================
+# Everything below belongs to an optional group. image/dev/groups lists them (name, probe,
+# needs, contents), and only the names there can be selected: nothing else can be added to
+# the image without a change to this repo. The host picks a set in its root-owned groups
+# file (/etc/claude-airlock/groups, docs/configuration.md); bin/install.sh checks it against
+# the catalog and passes it here as AIRLOCK_GROUPS. Nothing is on by default: a host
+# without the file builds the core image above.
+#
+# Each block is gated by `airlock-group <name>` (a no-op layer when the group is off).
+# Pins, checks and the setuid strip at the end apply exactly as before, whichever groups
+# are built. Changing the selection rebuilds from here on, never the core above.
+#
+# The build checks the selection itself too (CI and hand builds do not go through
+# install.sh): an unknown name, or a group without one it needs, fails here. The selected
+# set is written to /etc/airlock/groups (one name per line, catalog order) and to the image
+# label org.claude-airlock.groups; scripts/validator-checks.sh, the box CLAUDE.md and a
+# person read those to learn what this image carries.
+ARG AIRLOCK_GROUPS=""
+LABEL org.claude-airlock.groups="${AIRLOCK_GROUPS}"
+COPY groups /usr/share/claude-airlock/groups
+RUN set -eu; \
+    case "$AIRLOCK_GROUPS" in *[!a-z0-9\ -]*) echo "AIRLOCK_GROUPS: only lowercase names separated by spaces" >&2; exit 1 ;; esac; \
+    cat=/usr/share/claude-airlock/groups; \
+    names="$(awk '!/^#/ && NF { print $1 }' "$cat")"; \
+    for g in $AIRLOCK_GROUPS; do \
+      printf '%s\n' "$names" | grep -qxF -- "$g" || { echo "unknown group: $g (image/dev/groups lists them)" >&2; exit 1; }; \
+      for n in $(awk -v g="$g" '!/^#/ && $1 == g { print $3 }' "$cat" | tr ',' ' '); do \
+        [ "$n" = - ] && continue; \
+        case " $AIRLOCK_GROUPS " in *" $n "*) ;; *) echo "group $g needs group $n" >&2; exit 1 ;; esac; \
+      done; \
+    done; \
+    mkdir -p /etc/airlock; \
+    for g in $names; do case " $AIRLOCK_GROUPS " in *" $g "*) echo "$g" ;; esac; done > /etc/airlock/groups; \
+    chmod 0444 /etc/airlock/groups "$cat"; \
+    printf '%s\n' '#!/bin/sh' 'case " $AIRLOCK_GROUPS " in *" $1 "*) exit 0 ;; esac' 'exit 1' \
+      > /usr/local/sbin/airlock-group; \
+    chmod 0555 /usr/local/sbin/airlock-group; \
+    echo "groups:"; sed 's/^/  /' /etc/airlock/groups
+
+# The groups' Debian packages, in one layer.
+#
+# python: pip, venv and the headers, plus the DISTRO modules ad-hoc scripts reach for
+# constantly: python3-yaml + yamllint, cryptography, requests, openpyxl, jinja2. They need
+# no PyPI egress and match the system python; an ad-hoc venv sees them with `python3 -m
+# venv --system-site-packages`. pytest (python3-pytest) is the distro's too, so a project's
+# test suite runs at minimal egress when it needs nothing beyond these; so are the type
+# checker mypy (trixie's 1.15, the compiled build) and Hypothesis (python3-hypothesis,
+# property-based tests under pytest). A project that pins a newer mypy keeps it in its own
+# venv. Project-specific deps go in the project's own venv (from a wheel group below, or
+# with `airlock egress pypi`).
+# build-tools: a C/C++ toolchain (native extensions, cgo, node-gyp).
+# images: ImageMagick and Pillow let an agent generate image fixtures and VERIFY what it
+# produced (real format, real dimensions) rather than trusting a file it just wrote.
+# (`airlock paste` converts on the host, not in the box.)
+# github: gh. postgres: PostgreSQL server + client for DB-backed tests, present but NOT
+# running: it costs only disk until a project starts it with `airlock-pg-start`
+# (localhost:5432). envoy: luajit runs Lua written for Envoy's Lua filter (LuaJIT, Lua 5.1)
+# outside Envoy, for unit tests.
+# ssh: openssh-client for ssh-keygen (test keys, `-Y verify` of signed commits, offline) and
+# `ssh -G` (config checks). The box holds no key and no agent socket, and the firewall or
+# the proxy still decides what it can reach; ssh-keysign's setuid bit goes with the strip
+# at the end like any other.
+RUN set -eux; \
+    pk=""; \
+    if airlock-group python; then pk="$pk python3-pip python3-venv python3-dev python-is-python3 python3-yaml yamllint python3-cryptography python3-requests python3-openpyxl python3-jinja2 python3-pytest mypy python3-hypothesis"; fi; \
+    if airlock-group build-tools; then pk="$pk build-essential pkg-config"; fi; \
+    if airlock-group images; then pk="$pk imagemagick python3-pil"; fi; \
+    if airlock-group github; then pk="$pk gh"; fi; \
+    if airlock-group postgres; then pk="$pk postgresql postgresql-client"; fi; \
+    if airlock-group envoy; then pk="$pk luajit"; fi; \
+    if airlock-group ssh; then pk="$pk openssh-client"; fi; \
+    [ -n "$pk" ] || exit 0; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends $pk; \
+    apt-get clean; rm -rf /var/lib/apt/lists/*
+
+# python group: uv (and uvx) from the upstream release tarball, pinned by version + sha256 per arch (the
+# checksums are the release's own per-artifact .sha256 files; Debian trixie has no uv
+# package). Python projects that use uv (`uv run`, `uv sync`, `uv venv`) work as
+# they do on a host: a project whose only needs are the distro packages above runs at
+# minimal egress, one with dependencies installs from a wheel group or opens
+# PyPI with `egress =` like pip would.
+#
+# UV_PYTHON_DOWNLOADS=never: uv uses the image's Python and never downloads its own
+# interpreter builds (from GitHub, which a box doesn't reach). A project pinned to
+# another Python version fails with uv's "no interpreter found" message instead of a
+# network error.
+ARG UV_VERSION=0.13.10
+RUN set -eux; \
+    if ! airlock-group python; then exit 0; fi; \
+    case "$(dpkg --print-architecture)" in \
+      amd64) uarch=x86_64; sha=bf65ac1a0af10f92c522d91ac096c7c0a39657647b155577e7836c2cbbb4526c ;; \
+      arm64) uarch=aarch64; sha=14590f644805a6234ffe071154340669e38137f38e60aa9629690119704107d2 ;; \
+      *) echo "unsupported arch" >&2; exit 1 ;; \
+    esac; \
+    d="uv-${uarch}-unknown-linux-gnu"; \
+    curl -fsSL "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/${d}.tar.gz" -o /tmp/uv.tgz; \
+    echo "${sha}  /tmp/uv.tgz" | sha256sum -c -; \
+    mkdir -p /tmp/uv-x; \
+    tar -xzf /tmp/uv.tgz -C /tmp/uv-x --no-same-owner; \
+    install -m 0555 "/tmp/uv-x/${d}/uv" "/tmp/uv-x/${d}/uvx" /usr/local/bin/; \
+    rm -rf /tmp/uv.tgz /tmp/uv-x; \
+    test "$(uv --version | cut -d' ' -f2)" = "${UV_VERSION}"
+ENV UV_PYTHON_DOWNLOADS=never
+
+# node group: Node.js 24 from the official multi-distro binary tarball (nodejs.org), NOT apt
 # or NodeSource. This keeps the layer distro-agnostic: the exact same step ports
 # to Ubuntu / Arch base variants unchanged. Pinned by version + sha256 per arch like
 # every other upstream binary below (the checksums are nodejs.org's SHASUMS256.txt for
@@ -192,6 +266,7 @@ RUN set -eux; \
 # other pins.
 ARG NODE_VERSION=24.22.3
 RUN set -eux; \
+    if ! airlock-group node; then exit 0; fi; \
     arch="$(dpkg --print-architecture)"; \
     case "$arch" in \
       amd64) narch=x64;   sha=4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb ;; \
@@ -204,7 +279,7 @@ RUN set -eux; \
     rm /tmp/node.tar.xz; \
     node --version; npm --version
 
-# Go from the official go.dev release tarball, pinned by version + sha256 per arch (the
+# go group: Go from the official go.dev release tarball, pinned by version + sha256 per arch (the
 # checksums are go.dev's own, from https://go.dev/dl/?mode=json&include=all). Enough to
 # test, vet and fuzz a Go project in a box: a stdlib-only module works at minimal egress;
 # one with dependencies opens proxy.golang.org and sum.golang.org with `egress =`, or
@@ -217,6 +292,7 @@ RUN set -eux; \
 # GOFLAGS=-modcacherw: the module cache (under $HOME/go) is writable, so `rm -rf` works.
 ARG GO_VERSION=1.27.4
 RUN set -eux; \
+    if ! airlock-group go; then exit 0; fi; \
     arch="$(dpkg --print-architecture)"; \
     case "$arch" in \
       amd64) sha=7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840 ;; \
@@ -232,33 +308,6 @@ RUN set -eux; \
     GOTOOLCHAIN=local go version | grep -qF "go${GO_VERSION} linux/${arch}"
 ENV GOTOOLCHAIN=local \
     GOFLAGS=-modcacherw
-
-# uv (and uvx) from the upstream release tarball, pinned by version + sha256 per arch (the
-# checksums are the release's own per-artifact .sha256 files; Debian trixie has no uv
-# package). Python projects that use uv (`uv run`, `uv sync`, `uv venv`) work as
-# they do on a host: a project whose only needs are the distro packages above runs at
-# minimal egress, one with dependencies opens PyPI with `egress =` like pip would.
-#
-# UV_PYTHON_DOWNLOADS=never: uv uses the image's Python and never downloads its own
-# interpreter builds (from GitHub, which a box doesn't reach). A project pinned to
-# another Python version fails with uv's "no interpreter found" message instead of a
-# network error.
-ARG UV_VERSION=0.13.10
-RUN set -eux; \
-    case "$(dpkg --print-architecture)" in \
-      amd64) uarch=x86_64; sha=bf65ac1a0af10f92c522d91ac096c7c0a39657647b155577e7836c2cbbb4526c ;; \
-      arm64) uarch=aarch64; sha=14590f644805a6234ffe071154340669e38137f38e60aa9629690119704107d2 ;; \
-      *) echo "unsupported arch" >&2; exit 1 ;; \
-    esac; \
-    d="uv-${uarch}-unknown-linux-gnu"; \
-    curl -fsSL "https://github.com/astral-sh/uv/releases/download/${UV_VERSION}/${d}.tar.gz" -o /tmp/uv.tgz; \
-    echo "${sha}  /tmp/uv.tgz" | sha256sum -c -; \
-    mkdir -p /tmp/uv-x; \
-    tar -xzf /tmp/uv.tgz -C /tmp/uv-x --no-same-owner; \
-    install -m 0555 "/tmp/uv-x/${d}/uv" "/tmp/uv-x/${d}/uvx" /usr/local/bin/; \
-    rm -rf /tmp/uv.tgz /tmp/uv-x; \
-    test "$(uv --version | cut -d' ' -f2)" = "${UV_VERSION}"
-ENV UV_PYTHON_DOWNLOADS=never
 
 # ============================================================================
 # Config validators - SYNTAX AND LINT ONLY, and offline by construction.
@@ -291,16 +340,17 @@ ENV UV_PYTHON_DOWNLOADS=never
 # A project that needs those opens a narrow `egress =` in .airlock/config for a
 # one-time fetch and caches the result via `artifact_dirs` (e.g. `.terraform`),
 # which persists across sessions. It is not this image's job to guess a provider
-# or collection set (ansible.windows, below, is the one exception).
+# or collection set (the ansible group's ansible.windows and the ansible-collections group's
+# set, below, are the exceptions).
 #
-# Downloads are pinned by version AND sha256 (per arch). Unlike the Node layer
-# above, which trusts TLS alone, these pins also detect an upstream re-tag: a
-# rebuild either produces the same validator or fails.
+# Downloads are pinned by version AND sha256 (per arch): a rebuild either produces the same
+# validator or fails. Each validator belongs to a group (image/dev/groups).
 
-# promtool from the Prometheus release tarball. Only the promtool binary is
+# observability group: promtool from the Prometheus release tarball. Only the promtool binary is
 # extracted; the prometheus server itself is ~half the tarball and we never run it.
 ARG PROMETHEUS_VERSION=3.16.0
 RUN set -eux; \
+    if ! airlock-group observability; then exit 0; fi; \
     arch="$(dpkg --print-architecture)"; \
     case "$arch" in \
       amd64) parch=amd64; sha=68727009472a2c02e1ff7f062fd5b3e637285bffc8fc2d340c76fb449d6e0f34 ;; \
@@ -315,11 +365,12 @@ RUN set -eux; \
     chmod 0555 /usr/local/bin/promtool; \
     promtool --version
 
-# terraform: `fmt` only (see scope note above). tflint carries its terraform
+# terraform group: `fmt` only (see scope note above). tflint carries its terraform
 # ruleset inside the binary, so it lints with no plugin download.
 ARG TERRAFORM_VERSION=1.17.2
 ARG TFLINT_VERSION=0.66.0
 RUN set -eux; \
+    if ! airlock-group terraform; then exit 0; fi; \
     arch="$(dpkg --print-architecture)"; \
     case "$arch" in \
       amd64) tfsha=e6f16b2f0b137ee5729caa8c4e79a3bae4ee261acd198a1fcfa8584a6296605b; \
@@ -341,10 +392,11 @@ RUN set -eux; \
 # turns that off so `fmt` never waits on a blocked domain.
 ENV CHECKPOINT_DISABLE=1
 
-# vector: the musl static build, so the binary carries its own libc and stays
+# observability group: vector, the musl static build, so the binary carries its own libc and stays
 # decoupled from the Debian base.
 ARG VECTOR_VERSION=0.62.0
 RUN set -eux; \
+    if ! airlock-group observability; then exit 0; fi; \
     arch="$(dpkg --print-architecture)"; \
     case "$arch" in \
       amd64) varch=x86_64;  sha=41fd728f007bbac1f5d12e9fcea569879d1fb8819f3b55f62c54173b3bc0a6f9 ;; \
@@ -359,7 +411,45 @@ RUN set -eux; \
     rm -rf /tmp/vector.tgz /tmp/vector-x; \
     vector --version
 
-# Grafana Alloy: `fmt` and `validate` only. Both are pure config-graph work -- they
+# observability group: vmalert (`-dryRun -rule=...`: MetricsQL rules, which promtool cannot
+# parse), vmalert-tool (`unittest`: rule unit tests, like promtool test rules) and amtool
+# (`check-config`: Alertmanager configs). Pinned to the versions this stack is usually
+# validated against. vmutils: the tarball and each extracted binary against the release's
+# per-platform _checksums.txt; Alertmanager: the tarball against the release's
+# sha256sums.txt (upstream hashes no binary inside it).
+ARG VM_VERSION=1.157.0
+ARG ALERTMANAGER_VERSION=0.35.1
+RUN set -eux; \
+    if ! airlock-group observability; then exit 0; fi; \
+    arch="$(dpkg --print-architecture)"; \
+    case "$arch" in \
+      amd64) vmsha=f797ecaa5045a8f8095a813a3b3e2ef697e4086affcc174547cf559768044862; \
+             vasha=21c0e5bbfdf4d9a85a7d4b42c78f4d103dd1df34eb7146272bdc225798321da5; \
+             vtsha=76a1914ebc5b9cabf2bdf27e33a520f5d5b6bd5e2c8cbf44f0803227aa2d6706; \
+             amsha=626bb9ae4486e14044705a6d6a0394f2ad8e3bf40df918f18f15b3d3775aa069 ;; \
+      arm64) vmsha=7043d79387fef738c687d811553c4eb3bd3251e52b912141855265de2dcd27d8; \
+             vasha=8b765948591367597cd79e3dd44a9b4c79f0d477cde1e72901d3acb10446595a; \
+             vtsha=9d98b399c386c33d064e6ab8cfc7a9f179061733f36b99c40ea7419f0ef5f6ca; \
+             amsha=780c75de6941bcb31f2663679d190c9b62a714f5de5fb1e449213b4240e1279c ;; \
+      *) echo "unsupported arch: $arch" >&2; exit 1 ;; \
+    esac; \
+    curl -fsSL "https://github.com/VictoriaMetrics/VictoriaMetrics/releases/download/v${VM_VERSION}/vmutils-linux-${arch}-v${VM_VERSION}.tar.gz" -o /tmp/vmutils.tgz; \
+    echo "${vmsha}  /tmp/vmutils.tgz" | sha256sum -c -; \
+    mkdir -p /tmp/vm-x; \
+    tar -xzf /tmp/vmutils.tgz -C /tmp/vm-x --no-same-owner vmalert-prod vmalert-tool-prod; \
+    echo "${vasha}  /tmp/vm-x/vmalert-prod" | sha256sum -c -; \
+    echo "${vtsha}  /tmp/vm-x/vmalert-tool-prod" | sha256sum -c -; \
+    install -m 0555 /tmp/vm-x/vmalert-prod /usr/local/bin/vmalert; \
+    install -m 0555 /tmp/vm-x/vmalert-tool-prod /usr/local/bin/vmalert-tool; \
+    d="alertmanager-${ALERTMANAGER_VERSION}.linux-${arch}"; \
+    curl -fsSL "https://github.com/prometheus/alertmanager/releases/download/v${ALERTMANAGER_VERSION}/${d}.tar.gz" -o /tmp/am.tgz; \
+    echo "${amsha}  /tmp/am.tgz" | sha256sum -c -; \
+    tar -xzf /tmp/am.tgz -C /usr/local/bin --strip-components=1 --no-same-owner "${d}/amtool"; \
+    chmod 0555 /usr/local/bin/amtool; \
+    rm -rf /tmp/vmutils.tgz /tmp/vm-x /tmp/am.tgz; \
+    vmalert -version; test -x /usr/local/bin/vmalert-tool; amtool --version
+
+# alloy group: Grafana Alloy, `fmt` and `validate` only. Both are pure config-graph work -- they
 # parse the river/Alloy syntax, resolve component references and check every
 # argument against the component's schema without starting a single component, so
 # they complete at minimal egress. `alloy run` is the out-of-scope half: it opens
@@ -370,6 +460,7 @@ RUN set -eux; \
 # in the image -- roughly promtool + terraform + vector combined.
 ARG ALLOY_VERSION=1.22.0
 RUN set -eux; \
+    if ! airlock-group alloy; then exit 0; fi; \
     arch="$(dpkg --print-architecture)"; \
     case "$arch" in \
       amd64) sha=62d177feb18c9b6ffd636c8273aa82a6afc75a507d096ff951749df23c3176f9 ;; \
@@ -383,7 +474,7 @@ RUN set -eux; \
     rm -f /tmp/alloy.zip "/tmp/alloy-linux-${arch}"; \
     alloy --version
 
-# OpenTelemetry Collector, contrib distribution: `validate` only. It loads the config
+# otelcol group: OpenTelemetry Collector, contrib distribution: `validate` only. It loads the config
 # (file:, env: and yaml: sources), runs every component's own Validate() and builds the
 # pipeline graph without calling Start, so no port is bound and no exporter connects;
 # it completes at minimal egress. Running the collector, or a config from a remote
@@ -392,6 +483,7 @@ RUN set -eux; \
 # Upstream publishes one .sha256 per artifact (no combined checksums file).
 ARG OTELCOL_CONTRIB_VERSION=0.165.0
 RUN set -eux; \
+    if ! airlock-group otelcol; then exit 0; fi; \
     arch="$(dpkg --print-architecture)"; \
     case "$arch" in \
       amd64) sha=bd6e73d94bf3359ad6fac25529a8ee308adb9b0b8a0e8af034ed3891fbe5aa33 ;; \
@@ -406,15 +498,17 @@ RUN set -eux; \
     rm -rf /tmp/otelcol.tgz /tmp/otelcol-x; \
     otelcol-contrib --version
 
-# Envoy: `envoy --mode validate -c <config>` checks a config (schema, references, filters)
+# envoy group: `envoy --mode validate -c <config>` checks a config (schema, references, filters)
 # without opening a listener or an upstream connection. The binary also runs a whole proxy
 # in a box, against local upstreams only (minimal egress), to test a config end to end; give
 # it --disable-hot-restart (no shared memory segment) and a writable --base-id-path if any.
 # Fetched and verified in the envoy stage at the top of this file.
-COPY --from=envoy /out/envoy /usr/local/bin/envoy
-RUN envoy --version
+COPY --from=envoy /out/ /tmp/envoy-out/
+RUN set -eux; \
+    if airlock-group envoy; then install -m 0555 /tmp/envoy-out/envoy /usr/local/bin/envoy; envoy --version; fi; \
+    rm -rf /tmp/envoy-out
 
-# PowerShell from the upstream tarball (Microsoft publishes no trixie apt repo,
+# powershell group: PowerShell from the upstream tarball (Microsoft publishes no trixie apt repo,
 # and the tarball keeps this layer distro-agnostic like the Node one above).
 # PSScriptAnalyzer is installed from its PSGallery .nupkg (a zip) into the
 # AllUsers module path: the box's $HOME is a fresh mount every session, so a
@@ -423,6 +517,7 @@ RUN envoy --version
 ARG POWERSHELL_VERSION=7.6.10
 ARG PSSCRIPTANALYZER_VERSION=1.25.0
 RUN set -eux; \
+    if ! airlock-group powershell; then exit 0; fi; \
     arch="$(dpkg --print-architecture)"; \
     case "$arch" in \
       amd64) parch=x64;   sha=e261cabc91c78a9afe8d1e5f24731ab0d38204735ab2ec94b0af55102652e10d ;; \
@@ -450,7 +545,7 @@ ENV POWERSHELL_TELEMETRY_OPTOUT=1 \
     POWERSHELL_UPDATECHECK=Off \
     DOTNET_CLI_TELEMETRY_OPTOUT=1
 
-# ansible-lint in its own venv: trixie's system python is externally-managed
+# ansible group: ansible-lint in its own venv: trixie's system python is externally-managed
 # (PEP 668), and the isolation also keeps ansible-core's dependency tree from
 # ever colliding with a project's own .venv. Only the entry points are exposed.
 #
@@ -478,19 +573,61 @@ ENV POWERSHELL_TELEMETRY_OPTOUT=1 \
 ENV ANSIBLE_LINT_NODEPS=1
 COPY ansible-requirements.txt /tmp/ansible-requirements.txt
 RUN set -eux; \
-    python3 -m venv /opt/ansible; \
-    /opt/ansible/bin/pip install --no-cache-dir --require-hashes -r /tmp/ansible-requirements.txt; \
-    rm -f /tmp/ansible-requirements.txt; \
-    for b in ansible ansible-playbook ansible-galaxy ansible-doc; do \
-      ln -s "/opt/ansible/bin/$b" "/usr/local/bin/$b"; \
-    done; \
-    printf '%s\n' '#!/bin/sh' 'PATH="/opt/ansible/bin:$PATH" exec /opt/ansible/bin/ansible-lint "$@"' \
-      > /usr/local/bin/ansible-lint; \
-    chmod 0555 /usr/local/bin/ansible-lint; \
-    ansible-lint --version
+    if airlock-group ansible; then \
+      python3 -m venv /opt/ansible; \
+      /opt/ansible/bin/pip install --no-cache-dir --require-hashes -r /tmp/ansible-requirements.txt; \
+      for b in ansible ansible-playbook ansible-galaxy ansible-doc; do \
+        ln -s "/opt/ansible/bin/$b" "/usr/local/bin/$b"; \
+      done; \
+      printf '%s\n' '#!/bin/sh' 'PATH="/opt/ansible/bin:$PATH" exec /opt/ansible/bin/ansible-lint "$@"' \
+        > /usr/local/bin/ansible-lint; \
+      chmod 0555 /usr/local/bin/ansible-lint; \
+      ansible-lint --version; \
+    fi; \
+    rm -f /tmp/ansible-requirements.txt
 
-# ansible.windows: the one collection baked in (the scope note above keeps every other
-# collection per project). Ansible ships no Windows modules in ansible-core, so without it
+# Python wheel groups (python-<set>): libraries a box with no PyPI egress cannot otherwise
+# install, kept as WHEELS rather than installed, so a project still builds its own .venv
+# the usual way and only the source changes:
+#   pip install --no-index --find-links /opt/python-wheels/<set> -r requirements.txt
+#   uv pip install --offline --find-links /opt/python-wheels/<set> -r requirements.txt
+# Nothing here is on sys.path: the system python and every venv stay as they were, so a
+# wheel group cannot shadow a distro module or a project's own pins.
+#
+# Each set has its own lock, python-wheels/<set>.txt (uv pip compile --generate-hashes from
+# <set>.in; the command is in the lock's header), so sets never have to resolve together.
+# Every file is pinned by sha256 and downloaded with --require-hashes; --only-binary keeps
+# out sdists, which would need build dependencies (unhashed, and not in the wheelhouse) at
+# install time. The build then installs each set offline into a throwaway venv and runs pip
+# check, so a set that cannot satisfy its own lock fails the build, not a box. Each set's
+# lock ships as /opt/python-wheels/<set>/requirements.txt: installing that file gets exactly
+# the set the image carries. To bump: edit <set>.in, regenerate with the command in the
+# lock's header, run next to a copy of the .in in a box with PyPI egress (a scratch
+# directory: groups do not apply to a box in proxy mode), review the diff. Releases at least
+# 7 days old, as for the other pins: add `--exclude-newer <date a week back>` to the command
+# (uv records it in the header). The first locks (2026-11-29) were made without it; vcf-sdk
+# 9.1.2.0 was taken at 4 days old on purpose.
+COPY python-wheels/ /tmp/python-wheels/
+RUN set -eux; \
+    for s in $(awk '!/^#/ && $1 ~ /^python-/ { sub(/^python-/, "", $1); print $1 }' /usr/share/claude-airlock/groups); do \
+      if ! airlock-group "python-$s"; then continue; fi; \
+      d="/opt/python-wheels/$s"; \
+      mkdir -p "$d"; \
+      cp "/tmp/python-wheels/$s.txt" "$d/requirements.txt"; \
+      python3 -m pip download --no-cache-dir --require-hashes --only-binary=:all: \
+        --dest "$d" -r "$d/requirements.txt"; \
+      python3 -m venv /tmp/wheelcheck; \
+      /tmp/wheelcheck/bin/pip install --no-cache-dir --no-index --require-hashes \
+        --find-links "$d" -r "$d/requirements.txt"; \
+      /tmp/wheelcheck/bin/pip check; \
+      rm -rf /tmp/wheelcheck; \
+    done; \
+    rm -rf /tmp/python-wheels; \
+    if [ -d /opt/python-wheels ]; then chmod -R a+rX,go-w /opt/python-wheels; fi
+
+# ansible group: ansible.windows, the collection the ansible group always carries (the
+# ansible-collections group adds its set; the scope note above keeps every other collection
+# per project). Ansible ships no Windows modules in ansible-core, so without it
 # `--syntax-check` rejects every win_* task and ansible-lint quietly skips them; with it a
 # box can check Windows playbooks' module names offline. Only the collection: pywinrm and
 # Kerberos are for connecting to a Windows host, which a box has no path to. No collection
@@ -500,6 +637,7 @@ RUN set -eux; \
 ARG ANSIBLE_WINDOWS_VERSION=3.9.2
 ARG ANSIBLE_WINDOWS_SHA256=d1452eb1fa6b55ec75a81be32daa08e9ab0d5086dc3ad5ec8687e3a80b366422
 RUN set -eux; \
+    if ! airlock-group ansible; then exit 0; fi; \
     export ANSIBLE_HOME=/tmp/ansible-home; \
     t="/tmp/ansible-windows-${ANSIBLE_WINDOWS_VERSION}.tar.gz"; \
     curl -fsSL "https://galaxy.ansible.com/api/v3/plugin/ansible/content/published/collections/artifacts/ansible-windows-${ANSIBLE_WINDOWS_VERSION}.tar.gz" -o "$t"; \
@@ -510,40 +648,51 @@ RUN set -eux; \
       | awk -v v="$ANSIBLE_WINDOWS_VERSION" '$1 == "ansible.windows" && $2 == v {ok=1} END {exit !ok}'; \
     rm -rf "$t" "$ANSIBLE_HOME"
 
+# ansible-collections group: the collections in ansible-collections.txt, each fetched from
+# Galaxy, checked against its pinned sha256 and installed offline without dependencies into
+# the same default path as ansible.windows (see the note there on collections_path).
+COPY ansible-collections.txt /tmp/ansible-collections.txt
+RUN set -eux; \
+    if airlock-group ansible-collections; then \
+      export ANSIBLE_HOME=/tmp/ansible-home; \
+      grep -vE '^[[:space:]]*(#|$)' /tmp/ansible-collections.txt > /tmp/ansible-collections.list; \
+      while read -r name version sha; do \
+        f="$(printf '%s' "$name" | tr . -)-${version}.tar.gz"; \
+        curl -fsSL </dev/null "https://galaxy.ansible.com/api/v3/plugin/ansible/content/published/collections/artifacts/${f}" -o "/tmp/${f}"; \
+        echo "${sha}  /tmp/${f}" | sha256sum -c -; \
+        ansible-galaxy collection install --no-deps --offline -p /usr/share/ansible/collections "/tmp/${f}" </dev/null; \
+        ansible-galaxy collection list "$name" -p /usr/share/ansible/collections </dev/null \
+          | awk -v n="$name" -v v="$version" '$1 == n && $2 == v {ok=1} END {exit !ok}'; \
+        rm -f "/tmp/${f}"; \
+      done < /tmp/ansible-collections.list; \
+      chmod -R a+rX /usr/share/ansible; \
+      rm -rf "$ANSIBLE_HOME" /tmp/ansible-collections.list; \
+    fi; \
+    rm -f /tmp/ansible-collections.txt
+
 # ============================================================================
-# Infra clients - kubectl, helm, sops, gt, fj, drill.
+# Infra clients - kubectl, helm, sops (kubernetes group); gt, fj (forgejo group).
 # ============================================================================
 # Unlike the validators above these are clients: they are only useful against an
 # endpoint the project grants via `egress =` (an apiserver `IPv4:port`, a Forgejo
 # host), and they ship with NO credentials. A kubeconfig, token or age key is a
 # host-side grant, never baked in. The offline halves still work at minimal egress:
 # `helm lint|template` on a local chart, `kubectl kustomize`, `sops filestatus`.
-# Pinned by version + sha256 per arch, same as the validators. drill comes from the apt
-# layer at the top.
+# Pinned by version + sha256 per arch, same as the validators. drill is core (the apt
+# layer at the top).
 ARG KUBECTL_VERSION=1.37.2
 ARG HELM_VERSION=4.3.2
 ARG SOPS_VERSION=3.13.3
-# gt (Gitea CLI, gitea.com/gitea/cli): the release binary from dl.gitea.com. The pins come from
-# the release's checksums.txt (GPG-signed upstream; that key is not verified here).
-ARG GT_VERSION=2.0.0
-# fj (forgejo-cli, codeberg.org/forgejo-contrib/forgejo-cli): Forgejo's own CLI, here for its
-# --help (the box's Forgejo client is gt; fj gets no login). Upstream publishes no checksums, so
-# these pins are the release tarballs' sha256 as first downloaded. Dynamically linked against
-# glibc and OpenSSL 3 (both in the base); the version run below fails the build without them.
-ARG FJ_VERSION=0.7.0
 RUN set -eux; \
+    if ! airlock-group kubernetes; then exit 0; fi; \
     arch="$(dpkg --print-architecture)"; \
     case "$arch" in \
       amd64) kcsha=c04487523e7aa7d1493f7808174c899db93d7a9cf57531420cd76b9bd415f8f4; \
              hmsha=d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983; \
-             spsha=e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b; \
-             gtsha=228cc69be2089a4bba06762b262fd61fdc6ce95d92e01e2bce1c29465bbb498e; \
-             fjarch=x86_64; fjsha=6803c12eed17bfadb40ba95da2a6ab58f9b4a7dc10eabfe3512fce7e2fe6216f ;; \
+             spsha=e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b ;; \
       arm64) kcsha=fcc16f63186659d9722014b7e02d5fdd2d4e669cb8c0ab66365d7d3b8ba03509; \
              hmsha=df31cb61680ef728f82c770e5280dd565617bee6b039d37e85c677288be4bbb0; \
-             spsha=53b0abacd38ef1b12a66d6c100956691b9cefce018d91f81e73ddf7438b94d77; \
-             gtsha=40267c0d907501843a9fefc1a79ff589716d3ea65f8e92e1821be1d579808282; \
-             fjarch=aarch64; fjsha=198987908e194704b4a350119596547bc95cd9b6518024d6d02c26f061cfce83 ;; \
+             spsha=53b0abacd38ef1b12a66d6c100956691b9cefce018d91f81e73ddf7438b94d77 ;; \
       *) echo "unsupported arch: $arch" >&2; exit 1 ;; \
     esac; \
     curl -fsSL "https://dl.k8s.io/release/v${KUBECTL_VERSION}/bin/linux/${arch}/kubectl" -o /tmp/kubectl; \
@@ -556,6 +705,29 @@ RUN set -eux; \
     curl -fsSL "https://github.com/getsops/sops/releases/download/v${SOPS_VERSION}/sops-v${SOPS_VERSION}.linux.${arch}" -o /tmp/sops; \
     echo "${spsha}  /tmp/sops" | sha256sum -c -; \
     install -m 0555 /tmp/sops /usr/local/bin/sops; \
+    rm -f /tmp/kubectl /tmp/helm.tgz /tmp/sops; \
+    kubectl version --client; helm version --short; sops --version --disable-version-check
+# sops checks GitHub for a newer release; blocked in a box, that is a stall per call.
+ENV SOPS_DISABLE_VERSION_CHECK=1
+
+# gt (Gitea CLI, gitea.com/gitea/cli): the release binary from dl.gitea.com. The pins come from
+# the release's checksums.txt (GPG-signed upstream; that key is not verified here).
+ARG GT_VERSION=2.0.0
+# fj (forgejo-cli, codeberg.org/forgejo-contrib/forgejo-cli): Forgejo's own CLI, here for its
+# --help (the box's Forgejo client is gt; fj gets no login). Upstream publishes no checksums, so
+# these pins are the release tarballs' sha256 as first downloaded. Dynamically linked against
+# glibc and OpenSSL 3 (both in the base); the version run below fails the build without them.
+ARG FJ_VERSION=0.7.0
+RUN set -eux; \
+    if ! airlock-group forgejo; then exit 0; fi; \
+    arch="$(dpkg --print-architecture)"; \
+    case "$arch" in \
+      amd64) gtsha=228cc69be2089a4bba06762b262fd61fdc6ce95d92e01e2bce1c29465bbb498e; \
+             fjarch=x86_64; fjsha=6803c12eed17bfadb40ba95da2a6ab58f9b4a7dc10eabfe3512fce7e2fe6216f ;; \
+      arm64) gtsha=40267c0d907501843a9fefc1a79ff589716d3ea65f8e92e1821be1d579808282; \
+             fjarch=aarch64; fjsha=198987908e194704b4a350119596547bc95cd9b6518024d6d02c26f061cfce83 ;; \
+      *) echo "unsupported arch: $arch" >&2; exit 1 ;; \
+    esac; \
     curl -fsSL "https://dl.gitea.com/gitea-cli/${GT_VERSION}/gitea-cli-${GT_VERSION}-linux-${arch}" -o /tmp/gt; \
     echo "${gtsha}  /tmp/gt" | sha256sum -c -; \
     install -m 0555 /tmp/gt /usr/local/bin/gt; \
@@ -563,19 +735,20 @@ RUN set -eux; \
     echo "${fjsha}  /tmp/fj.tgz" | sha256sum -c -; \
     tar -xzf /tmp/fj.tgz -C /usr/local/bin --no-same-owner fj; \
     chmod 0555 /usr/local/bin/fj; \
-    rm -f /tmp/kubectl /tmp/helm.tgz /tmp/sops /tmp/gt /tmp/fj.tgz; \
-    kubectl version --client; helm version --short; sops --version --disable-version-check; gt --version; fj version; drill -v
-# sops checks GitHub for a newer release; blocked in a box, that is a stall per call.
-ENV SOPS_DISABLE_VERSION_CHECK=1
+    rm -f /tmp/gt /tmp/fj.tgz; \
+    gt --version; fj version
 # gt checks for a new release the same way.
 ENV GITEA_CLI_NO_UPDATE_NOTIFIER=1
+
+# The build-time gate helper goes; /etc/airlock/groups stays as the record.
+RUN rm -f /usr/local/sbin/airlock-group
 
 # No setuid or setgid file in the box. None is needed at runtime: the entrypoint drops to dev with
 # gosu (not setuid), and su, mount, passwd and the rest only matter to a box that could gain
 # privileges, which no_new_privs already stops. Without the bit each one is an ordinary program
 # run as dev. The packages behind them are Debian's required base (util-linux is Essential), so
 # they stay installed and lose only the bit. Each image does this after its last package
-# install, so none can bring a bit back unnoticed; the image smoke test checks the running box.
+# install (here: after every optional group's), so none can bring a bit back unnoticed; the image smoke test checks the running box.
 RUN find / -xdev -type f -perm /6000 -exec chmod ug-s {} + \
     && ! find / -xdev -type f -perm /6000 | grep .
 

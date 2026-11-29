@@ -1,0 +1,10 @@
+# python-build group (image/dev/groups): the common PEP 517 build backends, so an editable
+# or local install (`pip install -e .`, `uv pip install -e .`) can build offline. The lock
+# pins each one; build.txt is generated from this file (see its header).
+hatchling
+setuptools
+wheel
+flit-core
+poetry-core
+setuptools-scm
+uv-build

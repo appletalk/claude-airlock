@@ -1,0 +1,27 @@
+---
+# One module from five of the six baked-in collections; syntax-check resolves them offline.
+# (vmware.vmware is checked with ansible-doc -l in scripts/validator-checks.sh.)
+- name: Example play over the baked-in collections
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Set an ini option
+      community.general.ini_file:
+        path: /tmp/example.ini
+        section: main
+        option: key
+        value: "1"
+        mode: "0644"
+    - name: Ensure a database
+      community.postgresql.postgresql_db:
+        name: example
+    - name: List VMs over the vSphere REST API
+      vmware.vmware_rest.vcenter_vm_info:
+    - name: Load SOPS-encrypted vars
+      community.sops.load_vars:
+        file: secrets.sops.yml
+    - name: A firewall rule
+      oxlorg.opnsense.rule:
+        src: 10.99.0.0/24
+        dest: any
+        action: pass

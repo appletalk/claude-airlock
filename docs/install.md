@@ -9,7 +9,9 @@ The short version is in the [README](../README.md#setup). This page has the deta
 1. exports the checked-out **commit** (never uncommitted edits) to
    `~/.local/share/claude-airlock/versions/<commit>/`;
 2. writes a default host config to `~/.config/claude-airlock/config` if there is none;
-3. builds `claude-airlock:base` and `:dev` from that copy;
+3. builds `claude-airlock:base` and `:dev` from that copy, `:dev` with the optional groups
+   the host selects in `/etc/claude-airlock/groups` (core only without it; see
+   [configuration.md](configuration.md#optional-image-groups));
 4. only if the build succeeds, points `~/.local/share/claude-airlock/current` at it, and
    links the launcher into `~/.local/bin` through it (`airlock`, and `claude-airlock` as a
    second name for the same command);
@@ -38,6 +40,12 @@ the clone's untracked `image/certs/`) are checked and copied into each install; 
 
 Run `make install-airlock` again. Two things move on their own, and the install tracks
 both.
+
+**Updating from before optional groups:** `:dev` is built from the groups in
+`/etc/claude-airlock/groups`, and a host without that file gets a core-only `:dev`
+(no Python tooling, Node, Go, validators or clients). To keep the tools you had, create it
+first: `sudo install -d -m 0755 /etc/claude-airlock && echo all | sudo tee /etc/claude-airlock/groups`. The install prints the set it
+builds.
 
 **Claude Code.** The install resolves the current release and passes it to the base image
 build, so a new release rebuilds that layer instead of reusing the cached one. The dev

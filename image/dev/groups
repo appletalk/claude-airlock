@@ -1,0 +1,34 @@
+# The dev image's optional groups: the only names the host's groups file may select
+# (/etc/claude-airlock/groups, docs/configuration.md). Everything not listed here is core
+# and always built. Every group is off unless the host selects it.
+#
+# One group per line: name, probe, needs, what it adds.
+# - probe: a command on PATH, or an absolute path, that exists exactly when the group is
+#   built (scripts/validator-checks.sh checks both ways).
+# - needs: groups it cannot work without, comma-separated, or "-". Selecting a group
+#   without its needs fails the install; it does not pull them in silently.
+# Adding a group means a block in image/dev/Dockerfile gated on its name, its checks in
+# scripts/validator-checks.sh, and its line in config/box-CLAUDE.md and docs/images.md.
+#
+# name            probe                        needs    adds
+python            uv                           -        pip, venv, headers, distro modules (yaml, requests, cryptography, openpyxl, jinja2), yamllint, pytest, mypy, Hypothesis, uv
+build-tools       cc                           -        C/C++ toolchain (build-essential, pkg-config)
+images            magick                       -        ImageMagick, Pillow
+node              node                         -        Node.js 24, npm
+go                go                           -        Go toolchain (GOTOOLCHAIN=local)
+kubernetes        kubectl                      -        kubectl, helm, sops
+github            gh                           -        GitHub CLI (gh)
+forgejo           gt                           -        Gitea/Forgejo CLIs (gt, fj)
+observability     promtool                     -        promtool, vector validate, vmalert -dryRun, vmalert-tool unittest, amtool check-config
+alloy             alloy                        -        Grafana Alloy fmt/validate
+otelcol           otelcol-contrib              -        OpenTelemetry Collector (contrib) validate
+terraform         terraform                    -        terraform fmt, tflint
+ansible           ansible-lint                 python   ansible-lint, ansible-playbook --syntax-check, ansible.windows
+ansible-collections /usr/share/ansible/collections/ansible_collections/community/general ansible  more collections (community.general, community.postgresql, community.sops, vmware.vmware, vmware.vmware_rest, oxlorg.opnsense)
+powershell        pwsh                         -        PowerShell 7, PSScriptAnalyzer
+envoy             envoy                        -        envoy --mode validate, luajit
+postgres          psql                         -        PostgreSQL server + client (airlock-pg-start)
+ssh               ssh-keygen                   -        OpenSSH client tools (ssh-keygen, ssh -G); no keys, no agent
+python-vsphere    /opt/python-wheels/vsphere   python   wheels: vcf-sdk (pyvmomi, vAPI clients)
+python-mcp        /opt/python-wheels/mcp       python   wheels: mcp (MCP Python SDK 2.x)
+python-build      /opt/python-wheels/build     python   wheels: build backends (hatchling, setuptools, wheel, flit-core, poetry-core, setuptools-scm, uv-build)

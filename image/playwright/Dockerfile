@@ -15,6 +15,8 @@ ENV DEBIAN_FRONTEND=noninteractive
 # and a project's own @playwright/test resolve the browser here.
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/ms-playwright
 
+# Needs npm: the dev image must be built with the node group (image/dev/groups).
+RUN command -v npm >/dev/null || { echo "claude-airlock:playwright needs a dev image built with the node group (add node to /etc/claude-airlock/groups, then make install-airlock)" >&2; exit 1; }
 RUN npm install -g playwright @playwright/mcp \
     && playwright install --with-deps chromium \
     && chmod -R a+rX /opt/ms-playwright \

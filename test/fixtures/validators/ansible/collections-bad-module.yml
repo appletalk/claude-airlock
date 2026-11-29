@@ -1,0 +1,8 @@
+---
+- name: A module that no baked-in collection has
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Unknown module
+      community.general.doesnotexist:
+        key: value

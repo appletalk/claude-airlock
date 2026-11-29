@@ -14,6 +14,9 @@
 # to fail). Each box is started the way the launcher starts a proxy-mode box: no network but
 # loopback, the proxy socket bridged in, the same capabilities, seccomp profile and user mapping.
 #
+# Needs a :dev built with the node, python and postgres groups (image/dev/groups): its
+# workloads run node, python3 -m venv and pgbench; without them those rows read "fail".
+#
 # Output: a results directory (printed at the end) with facts.txt (the host), results.tsv (one
 # line per variant, workload and run) and summary.tsv (medians and the ratio to crun), plus a
 # log per variant. Paste facts.txt and summary.tsv.

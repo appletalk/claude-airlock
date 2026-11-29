@@ -1,0 +1,3 @@
+# python-mcp group (image/dev/groups): the MCP Python SDK, 2.x API (MCPServer;
+# mcp.server.fastmcp is gone in 2.x). mcp.txt is generated from this file; see its header.
+mcp==2.3.0

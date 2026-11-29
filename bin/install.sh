@@ -260,6 +260,62 @@ if [ -z "$FROM_BUNDLE" ]; then
 fi
 SRC_DIR="$DEST"
 
+# Optional groups of the dev image (image/dev/groups, docs/configuration.md): the host's
+# /etc/claude-airlock/groups (AIRLOCK_GROUPS_FILE names another) selects them. It changes
+# what every box carries, so it gets the CA dir's rules: root's all the way up, no link,
+# writable by no one else, read once. Only names in this version's catalog (the exported
+# tree, not the clone's working copy) are accepted: `all`, a name, or `-name` to drop one,
+# applied in order; `#` starts a comment. An unknown name, or a group without one it needs,
+# stops the install. No file: the core image. A bundle's images carry their writer's set.
+GROUPS_SEL=""
+_g_die() { echo "claude-airlock: $*; nothing was installed" >&2; exit 1; }
+if [ -z "$FROM_BUNDLE" ]; then
+  _gf="$(_cfg_get AIRLOCK_GROUPS_FILE)"; _gf="${_gf:-/etc/claude-airlock/groups}"
+  _gcat="$SRC_DIR/image/dev/groups"
+  [ -f "$_gcat" ] || _g_die "this version has no image/dev/groups catalog"
+  if [ -e "$_gf" ] || [ -L "$_gf" ]; then
+    case "$_gf" in /?*) ;; *) _g_die "AIRLOCK_GROUPS_FILE must be an absolute path ($_gf)" ;; esac
+    [ "$(realpath -e -- "$_gf" 2>/dev/null)" = "$_gf" ] || _g_die "$_gf is not its real path (a link in it, or . or //): name its real path"
+    [ -f "$_gf" ] || _g_die "$_gf is not a regular file"
+    _p="$_gf"
+    while :; do
+      _m="$(stat -c %u:%a -- "$_p" 2>/dev/null)" || _g_die "cannot stat $_p"
+      [ "${_m%%:*}" = 0 ] || _g_die "$_p is not root's (it decides what every box carries)"
+      [ $(( 8#${_m#*:} & 8#022 )) = 0 ] || _g_die "$_p is writable by group or others"
+      [ "$_p" = / ] && break; _p="${_p%/*}"; _p="${_p:-/}"
+    done
+    _gsize="$(stat -c %s -- "$_gf" 2>/dev/null)" || _g_die "cannot stat $_gf"
+    [ "$_gsize" -le 65536 ] || _g_die "$_gf is over 64 KiB"
+    _gtext="$(head -c 65536 -- "$_gf")" || _g_die "cannot read $_gf"
+    _gall="$(awk '!/^#/ && NF { print $1 }' "$_gcat")"
+    _gon=" "
+    set -f   # a word like * must stay a word (an unknown name), never a glob of the cwd
+    while IFS= read -r _l || [ -n "$_l" ]; do
+      _l="${_l%%#*}"
+      for _w in $_l; do
+        case "$_w" in
+          all) _gon=" $(tr '\n' ' ' <<< "$_gall")" ;;
+          -*) grep -qxF -- "${_w#-}" <<< "$_gall" || _g_die "$_gf: unknown group ${_w#-} (image/dev/groups lists them)"
+              _gon="${_gon/ ${_w#-} / }" ;;
+          *)  grep -qxF -- "$_w" <<< "$_gall" || _g_die "$_gf: unknown group $_w (image/dev/groups lists them)"
+              case "$_gon" in *" $_w "*) ;; *) _gon="$_gon$_w " ;; esac ;;
+        esac
+      done
+    done <<< "$_gtext"
+    set +f
+    for _w in $_gall; do case "$_gon" in *" $_w "*) GROUPS_SEL="${GROUPS_SEL:+$GROUPS_SEL }$_w" ;; esac; done
+    for _w in $GROUPS_SEL; do
+      for _n in $(awk -v g="$_w" '!/^#/ && $1 == g { print $3 }' "$_gcat" | tr ',' ' '); do
+        [ "$_n" = - ] && continue
+        case " $GROUPS_SEL " in *" $_n "*) ;; *) _g_die "$_gf: group $_w needs group $_n" ;; esac
+      done
+    done
+    echo "    groups -> dev image (from $_gf): ${GROUPS_SEL:-none (core only)}"
+  else
+    echo "    no $_gf: the dev image is core only (docs/configuration.md, optional groups)"
+  fi
+fi
+
 mkdir -p "$BIN_TARGET" "$CONFIG_DIR"
 
 # Box telemetry is always off; the `airlock telemetry on` switch is retired. Clear every
@@ -457,10 +513,11 @@ else
     --build-arg "APT_REFRESH=$APT_REFRESH" \
     -t "claude-airlock:os-$REV" "$SRC_DIR/image"
   _check_os_layers
-  echo "==> Building dev image (claude-airlock:dev) — Python, Node 24, build tools"
+  echo "==> Building dev image (claude-airlock:dev) - core + groups: ${GROUPS_SEL:-none}"
   echo "    (a package refresh rebuilds it; a new Claude Code version only replaces its last layer)"
   "$AIRLOCK_ENGINE" build --build-arg "BASE_IMAGE=claude-airlock:base-$REV" \
     --build-arg "OS_IMAGE=claude-airlock:os-$REV" \
+    --build-arg "AIRLOCK_GROUPS=$GROUPS_SEL" \
     -t "claude-airlock:dev-$REV" "$SRC_DIR/image/dev"
   echo "==> (optional) Playwright stack for browser E2E (~3GB) — build if you need it:"
   echo "      $AIRLOCK_ENGINE build -t claude-airlock:playwright \"$SRC_DIR/image/playwright\""

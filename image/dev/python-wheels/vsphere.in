@@ -1,0 +1,4 @@
+# python-vsphere group (image/dev/groups): vcf-sdk is a metapackage that pins pyvmomi,
+# vmware-vcenter (vAPI) and the other VCF clients to its own version, so pyvmomi is not
+# listed separately. vsphere.txt is generated from this file; see its header.
+vcf-sdk==9.1.2.0

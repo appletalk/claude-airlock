@@ -99,7 +99,8 @@ EOF
   for p in ca-certificates curl jq python3 iptables ipset iproute2 dnsutils aggregate gosu dumb-init socat; do
     grep -qE "^[[:space:]]+$p \\\\\$" <<<"$base_pkgs" || { echo "base lacks $p"; false; }
   done
-  for p in git gh make less vim neovim zsh ripgrep xxd file tree sqlite3 moreutils zstd shfmt; do
+  # core dev tools (gh is the github group, in the groups apt layer)
+  for p in git make less vim neovim zsh ripgrep xxd file tree sqlite3 moreutils zstd shfmt; do
     refute grep -qE "^[[:space:]]+$p \\\\\$" <<<"$base_pkgs"
     grep -qE "^[[:space:]]+$p \\\\\$" <<<"$dev_pkgs" || { echo "dev lacks $p"; false; }
   done
@@ -957,4 +958,81 @@ W
     last="$(grep -nE 'apt-get install|npm install' "$d" | tail -1 | cut -d: -f1)"
     [ -z "$last" ] || [ "$strip" -gt "$last" ] || { echo "$f: strip at $strip before install at $last"; false; }
   done
+}
+
+# --- optional dev-image groups (image/dev/groups; the host's groups file) ---
+# The groups file gets the CA dir's rules, so the same stat stub fakes root ownership.
+_groups_file() {  # _groups_file LINE...: a root's host groups file, named in the config
+  G="$BATS_TEST_TMPDIR/hostcfg"; mkdir -p "$G"; printf '%s\n' "$@" > "$G/groups"
+  _ca_root "$G"; _ca_config "AIRLOCK_GROUPS_FILE=$G/groups"
+}
+_groups_arg() { grep -x -- 'AIRLOCK_GROUPS=.*' "$ENGINE_ARGS_FILE" | tail -1; }
+
+@test "groups: no groups file builds the core dev image (empty AIRLOCK_GROUPS)" {
+  mkclone
+  _ca_config "AIRLOCK_GROUPS_FILE=$BATS_TEST_TMPDIR/no-such-file"
+  : > "$ENGINE_ARGS_FILE"; _install_clone
+  [ "$(_groups_arg)" = "AIRLOCK_GROUPS=" ] || { cat "$BATS_TEST_TMPDIR/install.err"; _groups_arg; return 1; }
+}
+
+@test "groups: all, then -name, in catalog order; comments and blank lines ignored" {
+  mkclone
+  _groups_file "# every group but two" "all" "" "-alloy   # not used here" "-python-mcp"
+  : > "$ENGINE_ARGS_FILE"; _install_clone
+  want="$(awk '!/^#/ && NF && $1 != "alloy" && $1 != "python-mcp" { print $1 }' "$CLONE/image/dev/groups" | paste -sd' ')"
+  [ "$(_groups_arg)" = "AIRLOCK_GROUPS=$want" ] || { cat "$BATS_TEST_TMPDIR/install.err"; _groups_arg; echo "want $want"; return 1; }
+}
+
+@test "groups: names are kept in catalog order, not file order, and once" {
+  mkclone
+  _groups_file "go python node" "python"
+  : > "$ENGINE_ARGS_FILE"; _install_clone
+  [ "$(_groups_arg)" = "AIRLOCK_GROUPS=python node go" ] || { cat "$BATS_TEST_TMPDIR/install.err"; _groups_arg; return 1; }
+}
+
+@test "groups: an unknown name, or a group without one it needs, stops the install" {
+  mkclone
+  _groups_file "python nosuchgroup"; _install_clone
+  grep -q 'unknown group nosuchgroup' "$BATS_TEST_TMPDIR/install.err" || { cat "$BATS_TEST_TMPDIR/install.err"; return 1; }
+  refute test -d "$(IROOT)/versions/$(rev)"
+  _groups_file "all" "-nosuchgroup"; _install_clone
+  grep -q 'unknown group nosuchgroup' "$BATS_TEST_TMPDIR/install.err" || { cat "$BATS_TEST_TMPDIR/install.err"; return 1; }
+  _groups_file "python-mcp"; _install_clone
+  grep -q 'group python-mcp needs group python' "$BATS_TEST_TMPDIR/install.err" || { cat "$BATS_TEST_TMPDIR/install.err"; return 1; }
+  refute test -d "$(IROOT)/versions/$(rev)"
+}
+
+@test "groups: a groups file not root's, writable by others, or behind a link is refused" {
+  mkclone
+  _groups_file "all"
+  echo 1000:644 > "$STUBBIN/.ca-file.groups"; _install_clone
+  grep -q "groups is not root's" "$BATS_TEST_TMPDIR/install.err" || { cat "$BATS_TEST_TMPDIR/install.err"; return 1; }
+  echo 0:664 > "$STUBBIN/.ca-file.groups"; _install_clone
+  grep -q 'groups is writable by group or others' "$BATS_TEST_TMPDIR/install.err" || { cat "$BATS_TEST_TMPDIR/install.err"; return 1; }
+  rm "$STUBBIN/.ca-file.groups"
+  ln -s "$G" "$BATS_TEST_TMPDIR/via-link"; _ca_config "AIRLOCK_GROUPS_FILE=$BATS_TEST_TMPDIR/via-link/groups"
+  _install_clone
+  grep -q 'is not its real path' "$BATS_TEST_TMPDIR/install.err" || { cat "$BATS_TEST_TMPDIR/install.err"; return 1; }
+  refute test -d "$(IROOT)/versions/$(rev)"
+}
+
+@test "groups: a parent directory not root's is refused; a last line without a newline still counts" {
+  mkclone
+  _groups_file "all"; touch "$STUBBIN/.ca-no-parents"; _install_clone
+  grep -q "$(dirname "$G") is not root's" "$BATS_TEST_TMPDIR/install.err" || { cat "$BATS_TEST_TMPDIR/install.err"; return 1; }
+  refute test -d "$(IROOT)/versions/$(rev)"
+  rm "$STUBBIN/.ca-no-parents"
+  _groups_file "x"; printf 'go' > "$G/groups"
+  : > "$ENGINE_ARGS_FILE"; _install_clone
+  [ "$(_groups_arg)" = "AIRLOCK_GROUPS=go" ] || { cat "$BATS_TEST_TMPDIR/install.err"; _groups_arg; return 1; }
+}
+
+@test "groups: an oversized file, or a word that would glob, is refused, never cut short or expanded" {
+  mkclone
+  _groups_file "x"; { echo go; head -c 70000 /dev/zero | tr '\0' '#'; echo; echo nosuchgroup; } > "$G/groups"; _install_clone
+  grep -q 'groups is over 64 KiB' "$BATS_TEST_TMPDIR/install.err" || { cat "$BATS_TEST_TMPDIR/install.err"; return 1; }
+  refute test -d "$(IROOT)/versions/$(rev)"
+  _groups_file "*"; _install_clone
+  grep -qF 'unknown group *' "$BATS_TEST_TMPDIR/install.err" || { cat "$BATS_TEST_TMPDIR/install.err"; return 1; }
+  refute test -d "$(IROOT)/versions/$(rev)"
 }

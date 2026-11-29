@@ -56,10 +56,13 @@ working in such a checkout should follow the same rule.
 ## 1. claude-airlock
 
 ```
+sudo install -d -m 0755 /etc/claude-airlock
+echo all | sudo tee /etc/claude-airlock/groups   # or the groups you use; without it, :dev is core only
 make install-airlock
 ```
 
-It finishes by running `airlock doctor`, which checks the sandbox really works, and an offline
+The groups file picks which [optional groups](images.md#optional-groups) `:dev` carries;
+an update from before groups existed builds core only until the file is there. It finishes by running `airlock doctor`, which checks the sandbox really works, and an offline
 smoke test of the dev image's tools. Run it again to
 update. Details are in the README.
 

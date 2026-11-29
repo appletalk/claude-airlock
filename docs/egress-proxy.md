@@ -182,8 +182,9 @@ killed while its box runs on, the next launch sweeps that copy: the box keeps it
 config but its gh config empties, so gh fails closed (no network) until the box is
 relaunched.
 
-The clients (git, gh, gt, kubectl) are in `:dev` and the images built on it. A `:base` box
-gets the same config files but has no client to read them.
+The clients (git, gh, gt, kubectl) are in `:dev` (gh, gt and kubectl in their
+[groups](images.md#optional-groups)) and the images built on it. A `:base` box gets the
+same config files but has no client to read them.
 
 ### The manifest is checked
 

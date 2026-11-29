@@ -1,0 +1,13 @@
+# ansible-collections group (image/dev/groups): extra collections installed offline into
+# Ansible's default path, so syntax-check and ansible-lint resolve their module names in a
+# box. One per line: name, version, sha256 of Galaxy's artifact tarball. Installed with
+# --no-deps (community.general declares community.library_inventory_filtering_v1, which
+# only its inventory plugins use). Bump: pick a release at least 7 days old, take the
+# sha256 from Galaxy's v3 API (.../collections/index/<ns>/<name>/versions/<v>/, field
+# artifact.sha256), and check it against `curl -fsSL <download_url> | sha256sum`.
+community.general     14.0.1   816291784a3369a888119a6a5d00593beec44d919605ac6553b0a54274470beb
+community.postgresql  5.1.2    2c76ccb06f6de9f94bbbfe319d3bc5fd9367b8990316ce7bc035b5a746a23ac6
+community.sops        2.5.1    244348bda9d68659563b4a5375387412ba8429a6fde41968dfbd7a49fcb82883
+vmware.vmware         2.13.0   2cdf0e9fc424aec9c8df9940af52547af1ffeb6a96ba2e1c79241b86461ee79c
+vmware.vmware_rest    5.1.0    5657897e8346ecc86216e404a360d6ab680d66a0bf1aa8c1ec98d4f99672e313
+oxlorg.opnsense       26.1.11  13d0a4b831eb82b98f866d0e8f441489693e865313d8122e2cc0f8b2e01e9108
