@@ -80,8 +80,10 @@ ENV DEBIAN_FRONTEND=noninteractive
 # with minimal egress cannot pip install them (an ad-hoc venv sees them with
 # `python3 -m venv --system-site-packages`). pytest (python3-pytest) is the distro's
 # too, so a project's test suite runs at minimal egress when it needs nothing beyond
-# these. This is for ubiquitous system-level tooling only; project-specific deps
-# still go in the project's own venv (which, being isolated, won't see these unless
+# these; so are the type checker mypy (trixie's 1.15, the compiled build) and Hypothesis
+# (python3-hypothesis, property-based tests under pytest). A project that pins a newer
+# mypy keeps it in its own venv. This is for ubiquitous system-level tooling only;
+# project-specific deps still go in the project's own venv (which, being isolated, won't see these unless
 # it needs `airlock egress pypi`).
 #
 # ImageMagick and Pillow back `airlock paste`: WSLg offers BMP, the Claude API takes
@@ -129,6 +131,8 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
       python3-openpyxl \
       python3-jinja2 \
       python3-pytest \
+      mypy \
+      python3-hypothesis \
       build-essential \
       pkg-config \
       imagemagick \

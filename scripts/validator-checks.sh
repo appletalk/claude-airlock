@@ -217,9 +217,23 @@ uv_no_python_download() { command -v uv >/dev/null || return 127
 # shellcheck disable=SC2317,SC2329
 pytest_bad_is_a_test_failure() { python3 -m pytest -q -p no:cacheprovider python/test_bad.py >/dev/null 2>&1
                                  [ "$?" -ne 1 ]; }   # 1 = a test failed; 2-5 are usage/collection errors
-hdr "python test tooling (pytest, uv)"
+hdr "python test tooling (pytest, mypy, Hypothesis, uv)"
 expect_ok   "pytest passes a passing test"     python3 -m pytest -q -p no:cacheprovider python/test_good.py
 expect_fail "pytest fails a failing test (exit 1, not a usage error)" pytest_bad_is_a_test_failure
+# mypy and Hypothesis are the distro's too. mypy must reject a real type error (exit 1),
+# not just run; its cache goes nowhere. Hypothesis must find a counterexample to a false
+# property, through pytest as a project would run it (its example database is off in the
+# fixtures).
+# shellcheck disable=SC2317,SC2329
+mypy_bad_is_a_type_error() { mypy --cache-dir=/dev/null python/typed_bad.py >/dev/null 2>&1
+                             [ "$?" -ne 1 ]; }   # 1 = type errors found; 2 = a usage or crash
+# shellcheck disable=SC2317,SC2329
+hypothesis_bad_is_a_test_failure() { python3 -m pytest -q -p no:cacheprovider python/test_hypothesis_bad.py >/dev/null 2>&1
+                                     [ "$?" -ne 1 ]; }
+expect_ok   "mypy accepts well-typed code"     mypy --cache-dir=/dev/null python/typed_good.py
+expect_fail "mypy rejects a type error (exit 1)" mypy_bad_is_a_type_error
+expect_ok   "Hypothesis passes a true property" python3 -m pytest -q -p no:cacheprovider python/test_hypothesis_good.py
+expect_fail "Hypothesis finds a counterexample to a false one" hypothesis_bad_is_a_test_failure
 expect_ok   "uv runs"                          uv --version
 expect_ok   "uvx runs"                         uvx --version
 expect_ok   "UV_PYTHON_DOWNLOADS is never"     test "${UV_PYTHON_DOWNLOADS:-}" = never
