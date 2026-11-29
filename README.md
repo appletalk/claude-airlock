@@ -7,6 +7,8 @@ so auto mode, `--dangerously-skip-permissions` and internet access are contained
 - Only Anthropic is reachable by default. Anything more is a grant you approve on the host.
 - The common case needs no per-project config.
 
+![Claude Code run directly reaches your home directory, keys and logins, every other project and the whole internet. In an airlock box behind airlock-envoy it sees one project folder, and its only exit is a proxy on the host that passes Anthropic and the hosts you listed and refuses the rest.](docs/why.svg)
+
 The container and firewall are the moat. The launcher, `airlock`, assembles the container
 command line and keeps grants on the host, where the box cannot tamper with them.
 
@@ -15,6 +17,8 @@ The box then has no network at all. Its only way out is a host proxy socket with
 allowlist, every connection is logged, and service credentials (GitHub, git, a cluster) are
 added by the proxy, so they never enter the box. It runs as a systemd service you install as
 root. The in-box firewall alone (setup step 2) is the quick start.
+
+![claude-airlock is the room the agent works in: a container with one project folder and no network. airlock-envoy is the one door out: a proxy on the host that tunnels to exact hosts, or checks a plain HTTP request and adds the service token itself, or refuses, and logs each decision. One git push is followed through its five steps.](docs/together.svg)
 
 ![Four Unix users, each running Claude in its own airlock box: claude, the agent; claude-web, which researches the web for it; claude-guard, which checks each answer; claude-audit, the optional auditor, which reads the audit store when you ask. Web research (claude-web and claude-guard) is optional too. airlock-envoy gives each its own listeners.](docs/agent-users.svg)
 

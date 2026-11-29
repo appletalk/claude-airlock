@@ -21,6 +21,12 @@ them up), the audit store's binaries (with `audit on`), the agents' own update a
 | 3. Agent users | the agent in its own Unix account, with sessions you attach to | `sudo make install-agents` |
 | 4. Web research | a separate user researches the web for the agent; answers are checked first | the same install, answering yes |
 
+With every level installed, it looks like this. The two projects bring the code; two root-owned
+files in `/etc`, which you keep in your config repo, say which users exist and what each
+listener may reach:
+
+![claude-airlock and airlock-envoy are each installed with make install; your configuration (site.conf, agents.conf, one box config per agent user) says who exists and who may reach what. You and the four agent users, claude, claude-web, claude-guard and claude-audit, each get their own airlock-envoy listeners.](installed.svg)
+
 ## Before any level: the host's own Claude
 
 The boxes are only as safe as the Claude you run directly on the host, which runs as you and

@@ -1,0 +1,83 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1400 700" width="1400" height="700" role="img" aria-label="Claude Code run directly can reach everything you can: your home directory, keys and logins, every other project and the whole internet. In an airlock box behind airlock-envoy it sees one project folder and has no network: its only exit is a socket to a proxy on the host, which passes Anthropic and the hosts you listed, adds the tokens itself, refuses the rest and logs every decision.">
+<rect x="1" y="1" width="1398" height="698" rx="24" fill="#f8fafc" stroke="#e2e8f0" stroke-width="2"/>
+<text x="40" y="54" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="25" font-weight="700" fill="#0f172a" text-anchor="start">Why run Claude Code in an airlock box</text>
+<text x="40" y="80" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" fill="#475569" text-anchor="start">Assume the agent may misbehave: a prompt injection, a bad tool call. What can it reach then?</text>
+<rect x="40" y="104" width="560" height="436" rx="20" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/>
+<text x="64" y="138" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#0f172a" text-anchor="start">Claude Code, run directly</text>
+<text x="64" y="159" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" fill="#475569" text-anchor="start">it runs as you: whatever you can reach, it can reach</text>
+<rect x="64" y="296" width="190" height="76" rx="14" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="2"/>
+<text x="159.0" y="329.75" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#334155" text-anchor="middle">Claude Code</text>
+<text x="159.0" y="348.75" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#475569" text-anchor="middle">and its shell</text>
+<rect x="320" y="180" width="256" height="66" rx="14" fill="#fee2e2" stroke="#dc2626" stroke-width="2"/>
+<text x="448.0" y="208.75" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#7f1d1d" text-anchor="middle">Your home directory</text>
+<text x="448.0" y="227.75" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#475569" text-anchor="middle">documents, browser profile, dotfiles</text>
+<path d="M254.0,334.0 L257.8,333.4 L261.4,331.6 L264.6,328.8 L267.6,325.0 L270.4,320.4 L273.0,315.1 L275.4,309.1 L277.7,302.6 L279.9,295.7 L282.0,288.5 L284.0,281.0 L286.0,273.5 L288.0,266.0 L290.0,258.5 L292.1,251.3 L294.3,244.4 L296.6,237.9 L299.0,231.9 L301.6,226.6 L304.4,222.0 L307.4,218.2 L310.6,215.4 L314.0,213.0 L309.0,213.0" fill="none" stroke="#dc2626" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M318.0,213.0 L308.0,217.6 L308.0,208.4 z" fill="#dc2626"/>
+<rect x="320" y="264" width="256" height="66" rx="14" fill="#fee2e2" stroke="#dc2626" stroke-width="2"/>
+<text x="448.0" y="292.75" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#7f1d1d" text-anchor="middle">Keys and logins</text>
+<text x="448.0" y="311.75" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#475569" text-anchor="middle">SSH keys, tokens, cloud CLIs</text>
+<path d="M254.0,334.0 L257.8,333.8 L261.4,333.3 L264.6,332.4 L267.6,331.3 L270.4,329.9 L273.0,328.2 L275.4,326.4 L277.7,324.4 L279.9,322.3 L282.0,320.1 L284.0,317.8 L286.0,315.5 L288.0,313.2 L290.0,310.9 L292.1,308.7 L294.3,306.6 L296.6,304.6 L299.0,302.8 L301.6,301.1 L304.4,299.7 L307.4,298.6 L310.6,297.7 L314.0,297.0 L309.0,297.0" fill="none" stroke="#dc2626" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M318.0,297.0 L308.0,301.6 L308.0,292.4 z" fill="#dc2626"/>
+<rect x="320" y="348" width="256" height="66" rx="14" fill="#fee2e2" stroke="#dc2626" stroke-width="2"/>
+<text x="448.0" y="376.75" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#7f1d1d" text-anchor="middle">Every other project</text>
+<text x="448.0" y="395.75" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#475569" text-anchor="middle">and code you will run later</text>
+<path d="M254.0,334.0 L257.8,334.2 L261.4,334.9 L264.6,336.0 L267.6,337.5 L270.4,339.3 L273.0,341.3 L275.4,343.7 L277.7,346.2 L279.9,348.9 L282.0,351.7 L284.0,354.6 L286.0,357.5 L288.0,360.4 L290.0,363.3 L292.1,366.1 L294.3,368.8 L296.6,371.3 L299.0,373.7 L301.6,375.7 L304.4,377.5 L307.4,379.0 L310.6,380.1 L314.0,381.0 L309.0,381.0" fill="none" stroke="#dc2626" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M318.0,381.0 L308.0,385.6 L308.0,376.4 z" fill="#dc2626"/>
+<rect x="320" y="432" width="256" height="66" rx="14" fill="#fee2e2" stroke="#dc2626" stroke-width="2"/>
+<text x="448.0" y="460.75" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#7f1d1d" text-anchor="middle">The whole internet</text>
+<text x="448.0" y="479.75" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#475569" text-anchor="middle">any host, to fetch from or send to</text>
+<path d="M254.0,334.0 L257.8,334.7 L261.4,336.6 L264.6,339.6 L267.6,343.7 L270.4,348.7 L273.0,354.5 L275.4,360.9 L277.7,368.0 L279.9,375.4 L282.0,383.3 L284.0,391.3 L286.0,399.5 L288.0,407.7 L290.0,415.7 L292.1,423.6 L294.3,431.0 L296.6,438.1 L299.0,444.5 L301.6,450.3 L304.4,455.3 L307.4,459.4 L310.6,462.4 L314.0,465.0 L309.0,465.0" fill="none" stroke="#dc2626" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M318.0,465.0 L308.0,469.6 L308.0,460.4 z" fill="#dc2626"/>
+<rect x="640" y="104" width="720" height="436" rx="20" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/>
+<text x="664" y="138" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="18" font-weight="700" fill="#0f172a" text-anchor="start">Claude Code in an airlock box, behind airlock-envoy</text>
+<text x="664" y="159" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" fill="#475569" text-anchor="start">it sees one project, and its only way out is a proxy you control</text>
+<rect x="664" y="180" width="228" height="262" rx="18" fill="#f0fdfa" stroke="#0d9488" stroke-width="2" stroke-dasharray="7 6"/>
+<text x="778" y="208" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="700" fill="#134e4a" text-anchor="middle">The box</text>
+<text x="778" y="226" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#475569" text-anchor="middle">a container with no network</text>
+<rect x="680" y="242" width="196" height="62" rx="14" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/>
+<text x="778.0" y="268.75" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#334155" text-anchor="middle">Claude Code</text>
+<text x="778.0" y="287.75" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#475569" text-anchor="middle">and its shell</text>
+<rect x="680" y="316" width="196" height="62" rx="14" fill="#ffffff" stroke="#cbd5e1" stroke-width="2"/>
+<text x="778.0" y="342.75" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#334155" text-anchor="middle">One project folder</text>
+<text x="778.0" y="361.75" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#475569" text-anchor="middle">the one you started it in</text>
+<text x="778" y="404" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#134e4a" text-anchor="middle">not root, no service tokens</text>
+<text x="778" y="424" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#475569" text-anchor="middle">only its own Claude login</text>
+<circle cx="929" cy="311" r="14" fill="#ffffff" stroke="#334155" stroke-width="2.5"/>
+<circle cx="929" cy="311" r="5" fill="#334155"/>
+<text x="929" y="348" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#0f172a" text-anchor="middle">the only</text>
+<text x="929" y="363" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" font-weight="700" fill="#0f172a" text-anchor="middle">exit</text>
+<path d="M892.0,311.0 L914.0,311.0" fill="none" stroke="#64748b" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M944.0,311.0 L955.0,311.0" fill="none" stroke="#64748b" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M964.0,311.0 L954.0,315.6 L954.0,306.4 z" fill="#64748b"/>
+<rect x="966" y="180" width="172" height="262" rx="18" fill="#eef2ff" stroke="#6366f1" stroke-width="2"/>
+<text x="1052" y="208" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="700" fill="#312e81" text-anchor="middle">airlock-envoy</text>
+<text x="1052" y="226" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#475569" text-anchor="middle">a proxy on the host</text>
+<text x="1052" y="268" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#312e81" text-anchor="middle">one allowlist</text>
+<text x="1052" y="287" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" fill="#475569" text-anchor="middle">per box</text>
+<text x="1052" y="325" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#312e81" text-anchor="middle">adds the tokens</text>
+<text x="1052" y="344" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" fill="#475569" text-anchor="middle">itself</text>
+<text x="1052" y="382" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#312e81" text-anchor="middle">logs every</text>
+<text x="1052" y="401" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" fill="#475569" text-anchor="middle">decision</text>
+<rect x="1176" y="180" width="164" height="66" rx="14" fill="#dbeafe" stroke="#2563eb" stroke-width="2"/>
+<text x="1258.0" y="208.75" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#1e3a8a" text-anchor="middle">Anthropic</text>
+<text x="1258.0" y="227.75" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#475569" text-anchor="middle">Claude's own API</text>
+<rect x="1176" y="264" width="164" height="66" rx="14" fill="#d1fae5" stroke="#059669" stroke-width="2"/>
+<text x="1258.0" y="292.75" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#064e3b" text-anchor="middle">Hosts you listed</text>
+<text x="1258.0" y="311.75" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#475569" text-anchor="middle">git, a cluster, ...</text>
+<rect x="1176" y="376" width="164" height="66" rx="14" fill="#fee2e2" stroke="#dc2626" stroke-width="2"/>
+<text x="1258.0" y="404.75" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#7f1d1d" text-anchor="middle">Anything else</text>
+<text x="1258.0" y="423.75" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#475569" text-anchor="middle">refused and logged</text>
+<path d="M1138.0,213.0 L1165.0,213.0" fill="none" stroke="#2563eb" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1174.0,213.0 L1164.0,217.6 L1164.0,208.4 z" fill="#2563eb"/>
+<path d="M1138.0,297.0 L1165.0,297.0" fill="none" stroke="#059669" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1174.0,297.0 L1164.0,301.6 L1164.0,292.4 z" fill="#059669"/>
+<path d="M1138.0,409.0 L1165.0,409.0" fill="none" stroke="#dc2626" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="5 5"/>
+<path d="M1174.0,409.0 L1164.0,413.6 L1164.0,404.4 z" fill="#dc2626"/>
+<rect x="664" y="458" width="676" height="62" rx="14" fill="#f8fafc" stroke="#94a3b8" stroke-width="2" stroke-dasharray="6 5"/>
+<text x="1002" y="484" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#334155" text-anchor="middle">Stays outside, because it is never mounted</text>
+<text x="1002" y="504" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#475569" text-anchor="middle">your home directory, your keys and logins, your other projects</text>
+<rect x="40" y="560" width="1320" height="108" rx="16" fill="#f1f5f9" stroke="#cbd5e1" stroke-width="2"/>
+<text x="64" y="590" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#0f172a" text-anchor="start">What it does not do</text>
+<text x="64" y="615" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" fill="#475569" text-anchor="start">It limits what the agent can reach, not what it does with what you gave it: a token that may delete can still delete. Give it read-only or scoped</text>
+<text x="64" y="634" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" fill="#475569" text-anchor="start">credentials, and protect your branches.  Files it writes into your project are still read and run by you later: review them first.</text>
+</svg>
