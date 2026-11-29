@@ -463,8 +463,8 @@ machine (nothing leaves it):
   - `claude-agent audit` reviews the last 7 days (`--days <n>`, up to 90); `claude-agent audit
     "<question>"` answers one question (quoted: a single word is taken for a mistyped command).
     Each run is a fresh one-shot Claude in a box, 60 turns and 20 minutes at most, with Bash for
-    curl to the store and a few text tools (jq, grep, head, tail, wc, cut, date), allowed in its managed
-    settings, which alone decide its permissions; no Write, Edit or web tools. curl can still
+    curl to the store and a few text tools (jq, grep, head, tail, wc, cut, date), allowed in its
+    managed settings, which alone decide its permissions; no Write, Edit or web tools. curl can still
     write files in the box (`-o`), so before each run everything a run could have written is
     removed: the workspace, the box's `~/.claude` in the launcher's state (settings, transcripts,
     earlier reports) except the login, `claude.json` except the account fields, the history, the

@@ -277,8 +277,8 @@ against your own list of patterns, kept outside the repo: one regex per line in
 push: `scripts/private-names-check --range origin/main..main`.
 
 `make help` lists every target. The launcher and the in-box firewall are Bash on purpose: they
-compose the engine, `iptables`, `pass` and `jq`. Keep it shellcheck-clean and covered by the bats suite, which
-drives the real launcher with a stubbed engine.
+compose the engine, `pass`, `jq` and `iptables`. Keep them shellcheck-clean; the bats suite drives
+the real launcher with a stubbed engine.
 
 `make lint` and `make test` prefer a system shellcheck and bats over `.tooling/`. That
 directory is gitignored and inside a checkout a box can write, so re-run `make bootstrap`
