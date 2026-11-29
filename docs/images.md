@@ -6,7 +6,7 @@
 | --- | --- |
 | `claude-airlock:base` | Debian + Claude Code + the egress firewall and proxy bridge, and little else: curl, jq and a bare `python3` (no pip or venv). No git, gh or editor; those are in `:dev`. |
 | `claude-airlock:os` | The base without Claude Code (its `os` build stage). Not a box image: `:dev` builds on it and copies Claude Code from `:base` as its last layer. |
-| `claude-airlock:dev` *(default)* | Base + the core developer tools (git, make, less, vim, neovim, zsh, ripgrep, xxd, file, tree, sqlite3, moreutils, zstd, shfmt, unzip, drill, ACL tools, rsync, shellcheck, bats) + the [optional groups](#optional-groups) the host selects: Python, Node, Go, PowerShell, the infra clients, the [offline config validators](#config-validators), PostgreSQL, wheel sets. No credentials baked in. |
+| `claude-airlock:dev` *(default)* | Base + the core developer tools (git, make, less, vim, neovim, zsh, ripgrep, xxd, file, tree, sqlite3, moreutils, zstd, xz-utils, shfmt, unzip, drill, ACL tools, rsync, shellcheck, bats) + the [optional groups](#optional-groups) the host selects: Python, Node, Go, PowerShell, the infra clients, the [offline config validators](#config-validators), PostgreSQL, wheel sets. No credentials baked in. |
 | `claude-airlock:playwright` | Dev + headless Chromium + the Playwright MCP. Not built by the install. |
 
 - **Choose an image** with `AIRLOCK_IMAGE` in the host config, or per project with

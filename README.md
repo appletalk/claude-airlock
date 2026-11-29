@@ -94,13 +94,16 @@ sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 $USER
 ### 2. Install the launcher and build the images
 
 ```sh
+sudo install -d -m 0755 /etc/claude-airlock
+echo all | sudo tee /etc/claude-airlock/groups   # which optional groups :dev carries (or a subset)
 make install                  # everything for this host, step by step (YES=1: no questions);
                               # from a clone no airlock box mounts (its root steps install from it)
 make install-airlock          # the launcher and images alone (or: ./bin/install.sh)
 ```
 
 This links `airlock` into `~/.local/bin`, writes a default host config, builds the images
-(`claude-airlock:base` and `:dev`), and finishes with `airlock doctor` and an offline smoke test
+(`claude-airlock:base`, and `:dev` with the [optional groups](docs/images.md#optional-groups) the
+groups file selects; without the file, `:dev` is core only), and finishes with `airlock doctor` and an offline smoke test
 of the dev image's tools. The doctor starts a
 real throwaway box and makes it *prove* containment: an allowed host must be reachable and
 a denied host must not be. If that fails, the install says so loudly.
