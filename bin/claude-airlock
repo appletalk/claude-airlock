@@ -457,6 +457,50 @@ _airlock_client_manifest() {
   done < "$m"
   _CLIENT_HOSTS="$out"
 }
+# The proxy's interception CA, for posture socket $1: airlock-envoy publishes <listener>.ca.crt
+# next to the socket when that listener intercepts the Anthropic tunnel (or is about to: prepare).
+# The box's Claude Code trusts it through NODE_EXTRA_CA_CERTS (only Node-based programs read
+# that; curl, git and Python in the box don't). It decides which certificates the box's Claude
+# accepts, so it is held to the manifest's rule (root's, writable only by root, in the socket's
+# root-owned directory) and must be PEM certificates and nothing else, or it is not used. Sets
+# _PROXY_CA (its path, or empty). No file is not an error: the listener doesn't intercept.
+_airlock_proxy_ca() {
+  local LC_ALL=C m line n=0
+  _PROXY_CA=""
+  case "$1" in *.sock) m="${1%.sock}.ca.crt" ;; *) return 0 ;; esac
+  [ -e "$m" ] || [ -L "$m" ] || return 0
+  if [ -L "$m" ] || [ ! -f "$m" ]; then
+    echo "claude-airlock: ignoring $m: not a regular file; the box won't trust the proxy's interception" >&2; return 1
+  fi
+  if [ "$(stat -c %u "$m")" != 0 ] || [ -n "$(find "$m" -maxdepth 0 -perm /022 -print)" ] \
+     || [ "$(stat -c %u "$(dirname "$m")")" != 0 ] || [ -n "$(find "$(dirname "$m")" -maxdepth 0 -perm /022 -print)" ]; then
+    echo "claude-airlock: ignoring $m: it and its directory must be root's, writable only by root; the box won't trust the proxy's interception" >&2
+    return 1
+  fi
+  if [ "$(stat -c %s "$m")" -gt 65536 ]; then
+    echo "claude-airlock: ignoring $m: over 64 KiB; the box won't trust the proxy's interception" >&2; return 1
+  fi
+  # PEM certificates only: BEGIN/END CERTIFICATE lines around base64, at least one, each block
+  # with content. Bytes first: read drops NULs, and nothing outside this set belongs in it.
+  if [ "$(tr -d 'A-Za-z0-9+/= \n-' < "$m" | wc -c)" != 0 ]; then
+    echo "claude-airlock: ignoring $m: not PEM certificates only (a byte outside PEM's); the box won't trust the proxy's interception" >&2
+    return 1
+  fi
+  local in=0 certs=0
+  while IFS= read -r line || [ -n "$line" ]; do
+    n=$((n + 1))
+    case "$line" in
+      "-----BEGIN CERTIFICATE-----") [ "$in" = 0 ] || { in=2; break; }; in=1 ;;
+      "-----END CERTIFICATE-----") [ "$in" = 3 ] || { in=2; break; }; in=0; certs=$((certs + 1)) ;;
+      *) if { [ "$in" = 1 ] || [ "$in" = 3 ]; } && [[ "$line" =~ ^[A-Za-z0-9+/]{1,76}={0,2}$ ]]; then in=3; else in=2; break; fi ;;
+    esac
+  done < "$m"
+  if [ "$in" != 0 ] || [ "$certs" = 0 ]; then
+    echo "claude-airlock: ignoring $m: not PEM certificates only (line $n); the box won't trust the proxy's interception" >&2
+    return 1
+  fi
+  _PROXY_CA="$m"
+}
 # The box CLAUDE.md section for the manifest's hosts: how to reach each one and what its rules
 # allow, so boxed Claude neither tries https:// (403 "use http://") nor guesses at the limits.
 # Only validated manifest fields go in (host names, rule names). Prints nothing for no hosts.
@@ -469,6 +513,22 @@ _airlock_gt_host_secret() {
   grep -qE '^[[:space:]]*(GITEA_CLI_HOST|GITEA_INSTANCE_URL|GITEA_INSTANCE_SSH_HOST)[[:space:]]*=[[:space:]]*[^[:space:]#]' "$STATE_DIR/secrets"
 }
 
+# The box CLAUDE.md section when the proxy intercepts this box's Anthropic tunnel: what it
+# means for the box's own requests, so a refusal reads as policy, not as an outage to work around.
+_airlock_box_intercept_note() {
+  [ -n "$_PROXY_CA" ] || return 0
+  cat <<'EOF'
+
+## Your Anthropic traffic is inspected (written at launch)
+
+The egress proxy reads and checks this box's requests to Anthropic (it trusts the proxy's CA
+for that, through NODE_EXTRA_CA_CERTS). It refuses requests that would have Anthropic fetch or
+reach something on the box's behalf: server-side web search and fetch, MCP servers reached by
+the API, documents by URL. Such a refusal is HTTP 400 with a message starting "airlock-envoy:";
+it is the operator's policy, not an outage. Don't retry it or look for a way around it: say
+what was refused and carry on without it.
+EOF
+}
 _airlock_box_directives() {
   local host rules cred
   [ -n "$_CLIENT_HOSTS" ] || return 0
@@ -1296,10 +1356,12 @@ if [ "${1:-}" = "egress" ]; then
       elif _egress_is_proxy "$_egmode"; then
         _egp="$(_egress_proxy_socket "$_egmode")"
         echo "  posture: proxy"
+        _egsock_ok=""
         if [ -z "$_egp" ]; then
           echo "  proxy socket: <none> (set AIRLOCK_EGRESS_PROXY or run 'airlock egress proxy SOCKET'; launches are refused)"
         elif _egwhy="$(_airlock_socket_check "$_egp" 2>&1)"; then
           echo "  proxy socket: $_egp"
+          _egsock_ok=1
         else
           echo "  proxy socket: $_egp  (launches are REFUSED: $_egwhy)"
         fi
@@ -1310,6 +1372,13 @@ if [ "${1:-}" = "egress" ]; then
           elif _airlock_client_manifest "$_egp" 2>/dev/null && [ -n "$_CLIENT_HOSTS" ]; then
             echo "  plain HTTP through the proxy (it adds any credential; box git and gh use http:// for these):"
             awk 'NF { printf "    %s (rules %s, credential %s)\n", $1, $2, $3 }' <<< "$_CLIENT_HOSTS"
+          fi
+          if ! _egwhy="$(_airlock_proxy_ca "$_egp" 2>&1)"; then
+            echo "  interception CA: not used (${_egwhy#claude-airlock: })"
+          elif _airlock_proxy_ca "$_egp" 2>/dev/null && [ -n "$_PROXY_CA" ] && [ -z "${_egsock_ok:-}" ]; then
+            echo "  interception CA: $_PROXY_CA (unused while launches are refused)"
+          elif [ -n "$_PROXY_CA" ]; then
+            echo "  interception CA: $_PROXY_CA (the box's Claude Code trusts it: the proxy reads its Anthropic traffic)"
           fi
         fi
         if [ -s "$_egdir/sockets" ] && grep -qvxF "$_egp" "$_egdir/sockets"; then
@@ -2095,6 +2164,7 @@ AIRLOCK_EGRESS_GROUPS="$(_resolve_egress_groups "$EGRESS_MODE")"
 # a network would hand the box the very route this posture exists to remove, silently.
 EGRESS_PROXY=""
 _CLIENT_HOSTS=""   # its client manifest's plain-HTTP hosts (_airlock_client_manifest)
+_PROXY_CA=""       # its interception CA, if it publishes one (_airlock_proxy_ca)
 if ! _egress_posture_valid "$EGRESS_MODE"; then
   echo "claude-airlock: egress posture '$EGRESS_MODE' is not minimal, dev, proxy or a group list; not launching." >&2
   echo "  Fix AIRLOCK_EGRESS_MODE in $CONFIG_FILE, or set one: airlock egress minimal | dev | proxy SOCKET" >&2
@@ -2905,13 +2975,20 @@ if [ -n "$EGRESS_PROXY" ]; then
   args+=( -e "AIRLOCK_EGRESS_PROXY=$_kc" )
   # Plain-HTTP hosts behind it: their git remotes and gh are pointed at http:// below.
   _airlock_client_manifest "$_kc" || true
+  # Its interception CA, if it has one: mounted read-only (a rotation replaces the host file;
+  # a box keeps the CA it started with, so boxes restart after a rotation) and named for
+  # Claude Code. Never otherwise: without a published CA the box trusts nothing extra.
+  if _airlock_proxy_ca "$_kc" && [ -n "$_PROXY_CA" ]; then
+    args+=( -v "$_PROXY_CA:/etc/airlock-box/proxy-ca.crt:ro" -e "NODE_EXTRA_CA_CERTS=/etc/airlock-box/proxy-ca.crt" )
+  fi
 fi
 # The box's CLAUDE.md, written each launch (whatever the box left there is replaced), in layers:
 #   the web research rule (only with a queue mounted, above)
 #   the base: the toolkit's config/box-CLAUDE.md, or AIRLOCK_BOX_CLAUDE_MD (a file, or none)
 #   the account's own additions: AIRLOCK_BOX_CLAUDE_EXTRA, else
 #     ~/.config/claude-airlock/box-CLAUDE.md if it exists
-#   the proxy's hosts (from its manifest), then how to ask the web (with the queue)
+#   the proxy's hosts (from its manifest), the note that its Anthropic traffic is inspected
+#     (with an interception CA), then how to ask the web (with the queue)
 # The base and the additions come from the config or the launching process, never from
 # .airlock/config, and are text the box will trust, so each must be a readable regular file of at
 # most 64 KiB that no one else may write, in one of two places no box can write: a root-owned
@@ -2960,6 +3037,7 @@ if ! { { [ -z "$_web_top" ] || cat "$_web_top"; } > "$_bd" \
        && { [ -z "$_box_base" ] || { _sep; cat "$_box_base"; }; } >> "$_bd" \
        && { [ -z "$_box_extra" ] || { _sep; cat "$_box_extra"; }; } >> "$_bd" \
        && _airlock_box_directives >> "$_bd" \
+       && _airlock_box_intercept_note >> "$_bd" \
        && { [ -z "$_web_end" ] || cat "$_web_end"; } >> "$_bd"; } \
    || ! chmod 0644 "$_bd"; then
   rm -f "$_bd"; echo "claude-airlock: could not write the box CLAUDE.md; not launching" >&2; exit 1
@@ -3337,6 +3415,10 @@ if [ -f "$SECRETS_FILE" ]; then
     case "$_skey" in ''|*[!A-Za-z0-9_]*) continue ;; esac
     if _airlock_secret_reserved "$_skey"; then
       echo "claude-airlock: ignoring secret $_skey: a reserved name (launcher, image, shell, loader or libc variable; airlock secret rm $_skey)" >&2
+      continue
+    fi
+    if [ "$_skey" = NODE_EXTRA_CA_CERTS ] && [ -n "$_PROXY_CA" ]; then
+      echo "claude-airlock: ignoring secret NODE_EXTRA_CA_CERTS: the proxy's interception CA sets it for this box" >&2
       continue
     fi
     _sval="$(printf '%s' "${_sline#*=}" | sed 's/^[[:space:]]*//; s/[[:space:]]*$//')"

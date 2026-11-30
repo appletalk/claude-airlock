@@ -390,7 +390,9 @@ subagents load too) from these layers, in order, and replaces whatever the box l
    start.
 4. **The proxy's hosts**, in the proxy posture with a client manifest
    ([egress-proxy.md](egress-proxy.md#the-boxs-claudemd)).
-5. **How to ask the web**, with the queue.
+5. **Anthropic traffic inspected**, in the proxy posture when the proxy publishes an
+   interception CA ([egress-proxy.md](egress-proxy.md#the-proxys-interception-ca)).
+6. **How to ask the web**, with the queue.
 
 A project's own `CLAUDE.md` and Claude's memory load on top, as Claude Code does anywhere.
 Keep the layers short: every session and subagent reads them on each start.

@@ -198,3 +198,29 @@ only if:
 
 Otherwise the launch says why and goes on with no client set up. No manifest, nothing
 changes.
+
+### The proxy's interception CA
+
+When a listener intercepts the Anthropic tunnel (airlock-envoy's `intercept` line), the proxy
+publishes its CA as `<listener>.ca.crt` beside the socket (`work.sock` -> `work.ca.crt`). The
+launcher then mounts it read-only at `/etc/airlock-box/proxy-ca.crt` and sets
+`NODE_EXTRA_CA_CERTS` to it, so the box's Claude Code trusts the proxy for those hosts. Only
+Node-based programs read that variable: curl, git and Python in the box don't trust the CA. The
+box's CLAUDE.md gets a short section saying its Anthropic requests are inspected and that a 400
+starting `airlock-envoy:` is policy. `airlock egress show` names the CA, why it isn't used, or
+that it waits on a socket the launch refuses.
+
+The CA decides what the box's Claude accepts, so it is held to the manifest's rules and is used
+only if:
+
+- it is a regular file (not a symlink), owned by root and writable only by root, in a
+  root-owned directory only root may write;
+- it is at most 64 KiB;
+- it is shaped as PEM certificates and nothing else (the shape is checked, not the base64 or
+  the certificate itself): one or more `BEGIN`/`END CERTIFICATE` blocks, each with base64
+  lines, and no keys, comments, blank lines or other bytes (Unix line ends).
+
+Otherwise the launch says why and goes on without it (the box then fails TLS to Anthropic
+through that listener, which is the safe way to fail). While a CA is published, a project
+secret named `NODE_EXTRA_CA_CERTS` is ignored, with a note; without one, it applies as before.
+No file, nothing changes.
