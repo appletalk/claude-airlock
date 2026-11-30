@@ -25,6 +25,9 @@ Each agent user has:
 - a firewall rule dropping any traffic from it on the host;
 - its own airlock-envoy listeners, so you decide what it can reach (the agent's own listeners
   never get the open web: apply refuses that);
+- no WebSearch or WebFetch in the agent's and the checker's boxes (their managed settings deny
+  them): Claude's web search runs on the vendor's servers, past any listener, and WebFetch first
+  sends the hostname to the vendor for a safety check. Only the web research user keeps them;
 - no cron or at jobs, which would run outside its sandbox;
 - root-owned config that Claude in its box can't change.
 

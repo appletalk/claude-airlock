@@ -1632,7 +1632,7 @@ Environment=AIRLOCK_CONFIG=/etc/claude-airlock/agents/$u.conf"
     [ "$status" -eq 1 ]; [[ "$output" == *"would: /usr/local/lib/airlock-agents/bin: execute-only copies"* ]]
 }
 
-@test "each agent's boxes get root's managed settings: no inbound messages, artifacts or cloud triggers; agent-web and agent-guard no subagents, messages, agent lists, Bash or login files; agent-guard no Remote Control" {
+@test "each agent's boxes get root's managed settings: no inbound messages, artifacts or cloud triggers; agent and agent-guard no web tools; agent-web and agent-guard no subagents, messages, agent lists, Bash or login files; agent-guard no Remote Control" {
     for u in agent agent-web agent-guard; do
         f="$REPO/agents/share/managed-settings-${u#agent-}.json"
         grep -qx "AIRLOCK_MANAGED_SETTINGS=/usr/local/share/airlock-agents/managed-settings-${u#agent-}.json" "$UC/$u.conf"
@@ -1644,13 +1644,16 @@ Environment=AIRLOCK_CONFIG=/etc/claude-airlock/agents/$u.conf"
         # for its own subagents (other sessions refuse what it sends); agent-web and agent-guard also
         # no messages or agent lists, no subagents (remote ones are account state) and no
         # scheduled tasks, no Bash and no reading or editing ~/.claude (the account's login lives
-        # there, and these boxes read the web)
-        common="Artifact ArtifactCheck ArtifactComments ArtifactData RemoteTrigger"
+        # there, and these boxes read the web); agent and agent-guard also no WebSearch or WebFetch
+        # (server-side search reaches the web past the proxy, and WebFetch's domain check sends a
+        # name the agent chose to the vendor): only agent-web does web research
+        common="Artifact ArtifactCheck ArtifactComments ArtifactData RemoteTrigger WebFetch WebSearch"
         web="Agent Artifact ArtifactCheck ArtifactComments ArtifactData Bash CronCreate Edit(~/.claude/**) ListAgents Read(~/.claude/**) RemoteTrigger SendMessage"
+        guard="Agent Artifact ArtifactCheck ArtifactComments ArtifactData Bash CronCreate Edit(~/.claude/**) ListAgents Read(~/.claude/**) RemoteTrigger SendMessage WebFetch WebSearch"
         case $u in
             agent)       [ "$deny" = "$common" ] && [ "$rc" = False ] ;;
             agent-web)   [ "$deny" = "$web" ] && [ "$rc" = False ] ;;
-            agent-guard) [ "$deny" = "$web" ] && [ "$rc" = True ] ;;
+            agent-guard) [ "$deny" = "$guard" ] && [ "$rc" = True ] ;;
         esac || { echo "$u: deny='$deny' disableRemoteControl=$rc"; return 1; }
     done
 }

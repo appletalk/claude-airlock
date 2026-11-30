@@ -12,7 +12,9 @@
       "Agent",
       "Bash",
       "Read(~/.claude/**)",
-      "Edit(~/.claude/**)"
+      "Edit(~/.claude/**)",
+      "WebFetch",
+      "WebSearch"
     ]
   },
   "crossSessionInbound": "refuse",
