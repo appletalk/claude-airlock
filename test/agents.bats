@@ -1647,11 +1647,11 @@ Environment=AIRLOCK_CONFIG=/etc/claude-airlock/agents/$u.conf"
         # there, and these boxes read the web); agent and agent-guard also no WebSearch or WebFetch
         # (server-side search reaches the web past the proxy, and WebFetch's domain check sends a
         # name the agent chose to the vendor): only agent-web does web research
-        common="Artifact ArtifactCheck ArtifactComments ArtifactData RemoteTrigger WebFetch WebSearch"
+        agent="Artifact ArtifactCheck ArtifactComments ArtifactData RemoteTrigger WebFetch WebSearch"
         web="Agent Artifact ArtifactCheck ArtifactComments ArtifactData Bash CronCreate Edit(~/.claude/**) ListAgents Read(~/.claude/**) RemoteTrigger SendMessage"
         guard="Agent Artifact ArtifactCheck ArtifactComments ArtifactData Bash CronCreate Edit(~/.claude/**) ListAgents Read(~/.claude/**) RemoteTrigger SendMessage WebFetch WebSearch"
         case $u in
-            agent)       [ "$deny" = "$common" ] && [ "$rc" = False ] ;;
+            agent)       [ "$deny" = "$agent" ] && [ "$rc" = False ] ;;
             agent-web)   [ "$deny" = "$web" ] && [ "$rc" = False ] ;;
             agent-guard) [ "$deny" = "$guard" ] && [ "$rc" = True ] ;;
         esac || { echo "$u: deny='$deny' disableRemoteControl=$rc"; return 1; }
