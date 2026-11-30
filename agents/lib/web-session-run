@@ -19,7 +19,7 @@ lib="${AGENTS_WEB_LIB:-$AGENTS_QUEUE/lib}"
 logd="${AGENTS_WEB_QUEUE:-$AGENTS_QUEUE}/log/$AGENTS_WEB"
 run="${XDG_RUNTIME_DIR:-/run/user/$(id -u)}"
 idle="${AGENTS_WEB_IDLE:-3600}" warn="${AGENTS_WEB_IDLE_WARN:-600}" poll="${AGENTS_WEB_IDLE_POLL:-60}"   # test knobs
-stop() { echo "web-session-run: $*; not starting"; exec sleep 30; }
+stop() { echo "web-session-run: $*; not starting"; exec sleep "${AGENTS_WEB_STOP_WAIT:-30}"; }   # test knob
 prompt="$(cat "$lib/chat-prompt.md" 2>/dev/null)"
 [ -n "$prompt" ] || stop "no chat instructions at $lib/chat-prompt.md"
 { mkdir -p "$ws" && cd "$ws"; } || stop "no workspace $ws"
