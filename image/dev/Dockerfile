@@ -39,6 +39,13 @@ ARG AIRLOCK_GROUPS=""
 ARG ENVOY_VERSION=1.40.2
 ARG ENVOY_KEY_FPR=0AFCE836BA4D1D35763C8523D8CDC3750181F31F
 COPY envoy-release-key.asc /tmp/envoy-release-key.asc
+# Downloads retry: a release host that drops a connection mid-transfer (HTTP/2 stream
+# cancelled, a reset, a timeout) fails the whole build otherwise. Every curl below runs as
+# root and reads /root/.curlrc; --retry-all-errors because a dropped stream is not one of
+# the errors curl retries by default. Each download is still checked against its pinned
+# hash or signature, so a retry can't let a different file through. Build-time only: the
+# file is in a throwaway stage.
+RUN printf 'retry = 4\nretry-delay = 5\nretry-all-errors\nretry-max-time = 300\n' > /root/.curlrc
 RUN set -eux; \
     mkdir -p /out; touch /out/.keep; \
     case " ${AIRLOCK_GROUPS} " in *" envoy "*) ;; *) exit 0 ;; esac; \
@@ -71,6 +78,14 @@ FROM ${OS_IMAGE}
 
 USER root
 ENV DEBIAN_FRONTEND=noninteractive
+
+# Downloads retry: a release host that drops a connection mid-transfer (HTTP/2 stream
+# cancelled, a reset, a timeout) fails the whole build otherwise. Every curl below runs as
+# root and reads /root/.curlrc; --retry-all-errors because a dropped stream is not one of
+# the errors curl retries by default. Each download is still checked against its pinned
+# hash or signature, so a retry can't let a different file through. Build-time only: the
+# file is removed at the end of the stage.
+RUN printf 'retry = 4\nretry-delay = 5\nretry-all-errors\nretry-max-time = 300\n' > /root/.curlrc
 
 # Every Debian package of the CORE dev image, in ONE layer (one index fetch, one snapshot of
 # the archive). Packages that belong to an optional group come in with the groups' apt
@@ -734,8 +749,9 @@ RUN set -eux; \
 # gt checks for a new release the same way.
 ENV GITEA_CLI_NO_UPDATE_NOTIFIER=1
 
-# The build-time gate helper goes; /etc/airlock/groups stays as the record.
-RUN rm -f /usr/local/sbin/airlock-group
+# The build-time gate helper and curl's build-time retry config go; /etc/airlock/groups stays
+# as the record.
+RUN rm -f /usr/local/sbin/airlock-group /root/.curlrc
 
 # No setuid or setgid file in the box. None is needed at runtime: the entrypoint drops to dev with
 # gosu (not setuid), and su, mount, passwd and the rest only matter to a box that could gain
