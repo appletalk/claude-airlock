@@ -345,8 +345,11 @@ machine (nothing leaves it):
     down 3.4 KB: git.example.org/api/v1/x`, `REFUSED alice CONNECT 403 [deny-connect
     direct_response]: evil.example.org:443`, `TLS [sni-match] 173 ms, ..., to 10.99.0.10:443:
     api.example.org`, `nft drop <prefix>: UDP a:port -> b:port`), and `raw` keeps the line as it
-    came. A journal line's `_msg` stays its own text (prefixing the
-    sender's name would make a forged line look like sudo's), with no `raw`;
+    came. The method, the `to` address and a drop's addresses are the box's text too; control
+    and invisible characters in what the box chose show as `?`, so it can't start a second line.
+    A journal line's `_msg` stays its own text (prefixing the sender's name would make a forged
+    line look like sudo's), with no `raw`. It can still copy a sentence word for word: only
+    `log_type` (`envoy-access`, `envoy-web`) or `audit.kind` (`nft-drop`) say the store wrote it;
   - `audit.dest`: the host an Envoy line is about (authority or TLS name, no port), for queries;
   - journald's fields sit under `journal.*` (`journal._UID`, `journal._EXE`, ...), all kept;
   - stream fields, the ones vmui lists to pick from: `log_type`, `host`, `audit.agent`,

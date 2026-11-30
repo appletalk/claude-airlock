@@ -58,9 +58,12 @@ its own; `hits` is an endpoint, not a pipe), `field_names`,
   the host, path or TLS name the sender chose last, after a colon (`agent GET 200 [route] 12 ms,
   up 512 B, down 3.4 KB: host/path`, `REFUSED agent CONNECT 403 [deny-connect ...]: host:443`,
   `TLS [sni-match] ..., to address: name`, `nft drop <prefix>: UDP a:port -> b:port`). Anything
-  after that colon is the sender's text, however it reads. `raw` holds the line as it came. A journal line's `_msg` is its
-  text as it came (no `raw`). `audit.dest`: the host an Envoy line is about (authority or TLS
-  name, no port).
+  after that colon is the sender's text, however it reads; so are the method and the `to`
+  address before it, and the addresses of a drop (control characters in all of it show as `?`).
+  `raw` holds the line as it came. A journal line's `_msg` is its text as it came (no `raw`), and
+  can copy such a sentence word for word: a sentence counts only on a line with `log_type`
+  `envoy-access` or `envoy-web`, or `audit.kind` `nft-drop`. `audit.dest`: the host an Envoy
+  line is about (authority or TLS name, no port).
 - Stream fields (`stream_field_values`, and `{audit.agent="name"}` filters): `log_type`, `host`,
   `audit.agent`, `audit.kind`, `audit.severity`, `level`.
 - `audit.kind`, the rule that kept the line: `envoy-allowed`, `envoy-refused`,

@@ -1290,10 +1290,11 @@ $(for r in "${ROLES[@]}"; do printf '      if agent == "" && n >= %s && n < %s {
       .audit.severity = sev
   # What a reader sees first. _msg (message): an Envoy line or a kernel drop as one sentence, its
   # original line kept in raw; a journal line as it came (prefixing it with the sender's name
-  # would make a forged line look like sudo's, and journald's fields keep the name anyway).
-  # audit.dest: the host an Envoy line is about, for queries (never a stream field: a box chooses
-  # it, and could make streams without end). journald's own fields move under journal.*, all of
-  # them kept, out of the way of the store's own.
+  # would make a forged line look like sudo's, and journald's fields keep the name anyway). A
+  # journal line can still copy such a sentence word for word: log_type and audit.kind say which
+  # it is. audit.dest: the host an Envoy line is about, for queries (never a stream field: a box
+  # chooses it, and could make streams without end). journald's own fields move under journal.*,
+  # all of them kept, out of the way of the store's own.
   readable:
     type: remap
     inputs: [typed]
@@ -1315,22 +1316,28 @@ $(for r in "${ROLES[@]}"; do printf '      if agent == "" && n >= %s && n < %s {
         event = to_string(e.log_type) ?? ""
         status = to_string(e.status) ?? ""
         # Sizes from the box's side: bytes_in is what Envoy received from it (up), bytes_out what
-        # it sent back (down).
+        # it sent back (down). A missing or unreadable value is "?", never 0. Each unit is picked
+        # after rounding, so 1048575 bytes read 1.0 MB, not 1024.0 KB.
         amounts = []
         for_each([e.bytes_in, e.bytes_out]) -> |_i, v| {
-          b = to_int(v) ?? parse_int(to_string(v) ?? "") ?? -1
-          s = if b < 0 { "?" } else if b < 1024 { to_string(b) + " B" } else if b < 1048576 {
-            format_number(round(to_float(b) / 1024.0, precision: 1), 1) + " KB" } else { format_number(round(to_float(b) / 1048576.0, precision: 1), 1) + " MB" }
+          b = if v == null { -1 } else { to_int(v) ?? parse_int(to_string(v) ?? "") ?? -1 }
+          kb = round(to_float(b) / 1024.0, precision: 1)
+          s = if b < 0 { "?" } else if b < 1024 { to_string(b) + " B" } else if kb < 1024.0 {
+            format_number(kb, 1) + " KB" } else { format_number(round(to_float(b) / 1048576.0, precision: 1), 1) + " MB" }
           amounts = push(amounts, s)
         }
         traffic = "up " + to_string(amounts[0]) + ", down " + to_string(amounts[1])
-        d = to_int(e.duration_ms) ?? parse_int(to_string(e.duration_ms) ?? "") ?? -1
-        took = if d < 0 { "?" } else if d < 1000 { to_string(d) + " ms" } else if d < 60000 {
-          format_number(round(to_float(d) / 1000.0, precision: 1), 1) + " s" } else if d < 3600000 {
-          format_number(round(to_float(d) / 60000.0, precision: 1), 1) + " min" } else { format_number(round(to_float(d) / 3600000.0, precision: 1), 1) + " h" }
+        v = e.duration_ms
+        d = if v == null { -1 } else { to_int(v) ?? parse_int(to_string(v) ?? "") ?? -1 }
+        sec = round(to_float(d) / 1000.0, precision: 1)
+        mins = round(to_float(d) / 60000.0, precision: 1)
+        took = if d < 0 { "?" } else if d < 1000 { to_string(d) + " ms" } else if sec < 60.0 {
+          format_number(sec, 1) + " s" } else if mins < 60.0 {
+          format_number(mins, 1) + " min" } else { format_number(round(to_float(d) / 3600000.0, precision: 1), 1) + " h" }
         # What Envoy decided comes first, the text the box chose (host, path, TLS name) last, after
         # a colon: padding in a path can't push the status or the route out of view, or fake them.
-        # The brackets: the route, and for a refusal Envoy's flags and its own reason.
+        # Before the colon only the method (a token: no space or colon) and the upstream address
+        # are the box's. The brackets: the route, and for a refusal Envoy's flags and its reason.
         why = if route != "" { route } else { "no route" }
         if refused {
           if flags != "" && flags != "-" { why = why + " " + flags }
@@ -1340,7 +1347,7 @@ $(for r in "${ROLES[@]}"; do printf '      if agent == "" && n >= %s && n < %s {
         if user != "" { lead = lead + user + " " }
         to = if upstream != "" && !starts_with(upstream, "envoy://") { ", to " + upstream } else { "" }
         stats = " " + took + ", " + traffic
-        target = if sni != "" { sni } else { "(no TLS name)" }
+        target = if sni != "" { sni } else if authority != "" && .log_type == "envoy-web" { authority } else { "(no TLS name)" }
         msg = ""
         if .log_type == "envoy-web" {
           msg = lead + "web [" + why + "]"
@@ -1361,30 +1368,50 @@ $(for r in "${ROLES[@]}"; do printf '      if agent == "" && n >= %s && n < %s {
           msg = lead + "TLS [" + why + "]"
           if !refused { msg = msg + stats + to }
         }
-        .message = msg + ": " + target
+        # One line, nothing hidden: control, format (invisible) and line-separator characters in
+        # what the parsed JSON decoded (a TLS name, a path) become "?", so no text starts a second
+        # line that reads like another event, or rewrites the terminal.
+        .message = replace(msg + ": " + target, r'[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]', "?")
         h = if authority != "" { authority } else { sni }
         h = replace(h, r'^\[([^\]]*)\](?::[0-9]+)?$', "\${1}")
         h = replace(h, r'^([^:]+):[0-9]+$', "\${1}")
+        h = replace(h, r'[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]', "?")
         if h != "" { .audit.dest = downcase(h) }
       }
-      # A kernel drop: "<prefix>IN=... OUT=... SRC=... DST=... PROTO=... SPT=... DPT=...".
+      # A kernel drop: "<prefix>IN=... OUT=... SRC=... DST=... PROTO=... SPT=... DPT=...". An ICMP
+      # error carries the packet it is about in brackets after its own header: only the part
+      # before " [" is read. An empty value ("OUT= SRC=...") is made explicit first, or the parser
+      # takes the next pair as its value. Anything missing or repeated reads "?".
       if k == "nft-drop" {
         m = to_string(.message) ?? ""
         parts = parse_regex(m, r'^(?P<prefix>.*?)[:\s]*\bIN=(?P<rest>.*)$') ?? {}
         if exists(parts.rest) {
           .raw = m
           prefix = to_string(parts.prefix)
-          kv = parse_key_value(to_string(parts.rest), key_value_delimiter: "=", field_delimiter: " ") ?? {}
+          rest = "IN=" + to_string(parts.rest)
+          rest = split(rest, " [", limit: 2)[0]
+          rest = replace(to_string(rest), r'=(\s|$)', "=-\${1}")
+          kv = parse_key_value(rest, key_value_delimiter: "=", field_delimiter: " ") ?? {}
+          vals = {}
+          for_each(["SRC", "SPT", "DST", "DPT", "PROTO"]) -> |_i, f| {
+            x = get(kv, [f]) ?? null
+            s = if is_string(x) { string!(x) } else { "" }
+            if s == "-" { s = "" }
+            vals = set!(vals, [f], s)
+          }
           ends = []
-          for_each([[kv.SRC, kv.SPT], [kv.DST, kv.DPT]]) -> |_i, p| {
-            a = to_string(p[0]) ?? "?"
-            port = to_string(p[1]) ?? ""
+          for_each([["SRC", "SPT"], ["DST", "DPT"]]) -> |_i, p| {
+            a = to_string(get(vals, [p[0]]) ?? "") ?? ""
+            port = to_string(get(vals, [p[1]]) ?? "") ?? ""
+            if a == "" { a = "?" }
             if contains(a, ":") && port != "" { a = "[" + a + "]" }
             if port != "" { a = a + ":" + port }
             ends = push(ends, a)
           }
-          proto = to_string(kv.PROTO) ?? "?"
-          .message = "nft drop " + prefix + ": " + proto + " " + to_string(ends[0]) + " -> " + to_string(ends[1])
+          proto = to_string(vals.PROTO)
+          if proto == "" { proto = "?" }
+          line = "nft drop " + prefix + ": " + proto + " " + to_string(ends[0]) + " -> " + to_string(ends[1])
+          .message = replace(line, r'[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]', "?")
         }
       }
       keep = ["message", "raw", "host", "timestamp", "audit", "envoy", "level", "log_type"]
