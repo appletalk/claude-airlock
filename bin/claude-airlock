@@ -2225,6 +2225,11 @@ if command -v jq >/dev/null 2>&1; then
   # account it can be identical to the host's, so equality cannot tell the two apart.
   # The allowlist keeps it out of NEW seeds; in an old one it is email and org IDs the
   # box can learn from its token anyway, which is not worth risking a box's login over.
+  # fullscreenAutoDisabled goes every launch too: Claude Code writes it after full screen
+  # failed to start twice, and from then on ignores the baseline's "tui": "fullscreen". A
+  # box started with no terminal attached (a session started at boot, before anyone
+  # attaches) trips it, and the box stays in the plain view for good. The baseline decides
+  # the view; if full screen really cannot start, Claude falls back again on its own.
   HOST_IDS="$(jq -c '{userID, machineID}' "$HOME/.claude.json" 2>/dev/null)" || HOST_IDS='{}'
   [ -n "$HOST_IDS" ] || HOST_IDS='{}'
   if jq --arg theme "$HOST_THEME" --arg ws "$WORKSPACE" --argjson host "$HOST_IDS" '
@@ -2234,6 +2239,7 @@ if command -v jq >/dev/null 2>&1; then
     | .projects[$ws] = ((.projects[$ws] // {}) +
         {hasTrustDialogAccepted: true, hasCompletedProjectOnboarding: true, projectOnboardingSeenCount: 1})
     | del(.githubRepoPaths)
+    | del(.fullscreenAutoDisabled)
     | if (.userID != null and .userID == $host.userID) then del(.userID) else . end
     | if (.machineID != null and .machineID == $host.machineID) then del(.machineID) else . end
   ' "$STATE_DIR/claude.json" > "$STATE_DIR/claude.json.tmp.$$" 2>/dev/null; then

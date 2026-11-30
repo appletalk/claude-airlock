@@ -85,3 +85,16 @@ box_json() { cat "$(state_dir "$1")/claude.json"; }
   jq -e . "$(state_dir "$p")/claude.json" >/dev/null
   [ "$(jq -r .hasCompletedOnboarding "$(state_dir "$p")/claude.json")" = true ]
 }
+
+# Claude Code records two failed full-screen starts as fullscreenAutoDisabled and then keeps
+# the plain view whatever the settings say. The baseline asks for full screen, so the mark
+# goes at every launch; the rest of the file stays.
+@test "fullscreenAutoDisabled is cleared at launch, nothing else with it" {
+  p="$(mkproj fs)"; sd="$(state_dir "$p")"; mkdir -p "$sd"
+  printf '%s\n' '{"theme":"light","numStartups":7,"fullscreenAutoDisabled":{"version":"9.9.9","at":946684800000,"strikes":2}}' > "$sd/claude.json"
+  _launch "$p"
+  j="$(box_json "$p")"
+  [ "$(jq 'has("fullscreenAutoDisabled")' <<<"$j")" = false ]
+  [ "$(jq -r .theme <<<"$j")" = light ]
+  [ "$(jq -r .numStartups <<<"$j")" = 7 ]
+}
