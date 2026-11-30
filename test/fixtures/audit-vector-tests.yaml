@@ -420,3 +420,57 @@ tests:
   - name: "enrich: a remote client's user name can't attribute an sshd line to an agent"
     inputs: [{insert_at: agents, type: log, log_fields: {_UID: "0", _SYSTEMD_UNIT: "sshd.service", message: "Failed password for invalid user x for agent-web from 10.99.0.5 port 1 ssh2"}}]
     outputs: [{extract_from: redact, conditions: [{type: vrl, source: 'assert!(!exists(.audit.agent)); assert_eq!(.audit.severity, "medium")'}]}]
+  # ---- readable: _msg as a sentence, the original in raw, journald's fields under journal.* ----
+  - name: "readable: a plain-HTTP request reads as who, method, URL, status, time, sizes and route"
+    inputs: [{insert_at: agents, type: log, log_fields: {_UID: "980", _SYSTEMD_UNIT: "airlock-envoy.service", message: '{"user":"agent","method":"GET","authority":"git.example.org","path":"/api/v1/repos/a/b","route":"git.example.org-read","status":200,"flags":"-","details":"via_upstream","bytes_in":512,"bytes_out":3480,"duration_ms":12,"log_type":"DownstreamEnd"}'}}]
+    outputs: [{extract_from: redact, conditions: [{type: vrl, source: 'assert_eq!(.message, "agent GET 200 [git.example.org-read] 12 ms, up 512 B, down 3.4 KB: git.example.org/api/v1/repos/a/b"); assert!(starts_with(string!(.raw), "{\"user\":\"agent\"")); assert_eq!(.audit.dest, "git.example.org"); assert_eq!(.envoy.status, 200)'}]}]
+  - name: "readable: a refused CONNECT says REFUSED, the status and Envoy's reason"
+    inputs: [{insert_at: agents, type: log, log_fields: {_UID: "980", _SYSTEMD_UNIT: "airlock-envoy.service", message: '{"user":"agent","method":"CONNECT","authority":"evil.example.org:443","route":"deny-connect","status":403,"flags":"-","details":"direct_response","bytes_in":0,"bytes_out":0,"duration_ms":0,"log_type":"DownstreamEnd"}'}}]
+    outputs: [{extract_from: redact, conditions: [{type: vrl, source: 'assert_eq!(.message, "REFUSED agent CONNECT 403 [deny-connect direct_response]: evil.example.org:443"); assert_eq!(.audit.dest, "evil.example.org")'}]}]
+  - name: "readable: a tunnel's open, periodic and closing lines"
+    inputs:
+      - {insert_at: agents, type: log, log_fields: {_UID: "980", _SYSTEMD_UNIT: "airlock-envoy.service", message: '{"user":"agent","method":"CONNECT","authority":"api.example.org:443","route":"allow-api.example.org","status":200,"flags":"-","bytes_in":0,"bytes_out":0,"duration_ms":0,"log_type":"DownstreamTunnelSuccessfullyEstablished","upstream":"envoy://sni-api.example.org/"}'}}
+    outputs: [{extract_from: redact, conditions: [{type: vrl, source: 'assert_eq!(.message, "agent CONNECT open [allow-api.example.org]: api.example.org:443")'}]}]
+  - name: "readable: a long tunnel's periodic line gives its age and sizes"
+    inputs: [{insert_at: agents, type: log, log_fields: {_UID: "980", _SYSTEMD_UNIT: "airlock-envoy.service", message: '{"user":"agent","method":"CONNECT","authority":"api.example.org:443","route":"allow-api.example.org","status":200,"flags":"-","bytes_in":14635,"bytes_out":2097152,"duration_ms":540007,"log_type":"DownstreamPeriodic"}'}}]
+    outputs: [{extract_from: redact, conditions: [{type: vrl, source: 'assert_eq!(.message, "agent CONNECT open [allow-api.example.org] 9.0 min, up 14.3 KB, down 2.0 MB: api.example.org:443")'}]}]
+  - name: "readable: a tunnel's end"
+    inputs: [{insert_at: agents, type: log, log_fields: {_UID: "980", _SYSTEMD_UNIT: "airlock-envoy.service", message: '{"user":"agent","method":"CONNECT","authority":"api.example.org:443","route":"allow-api.example.org","status":200,"flags":"-","bytes_in":2160,"bytes_out":4936,"duration_ms":7200000,"log_type":"DownstreamEnd"}'}}]
+    outputs: [{extract_from: redact, conditions: [{type: vrl, source: 'assert_eq!(.message, "agent CONNECT closed [allow-api.example.org] 2.0 h, up 2.1 KB, down 4.8 KB: api.example.org:443")'}]}]
+  - name: "readable: an SNI listener's line names the TLS name and upstream, no user"
+    inputs: [{insert_at: agents, type: log, log_fields: {_UID: "980", _SYSTEMD_UNIT: "airlock-envoy.service", message: '{"listener":"envoy://sni-api.example.org/","connection":"5941","sni":"api.example.org","route":"sni-match","flags":"-","details":null,"upstream":"10.99.0.10:443","bytes_in":2160,"bytes_out":4936,"duration_ms":173,"log_type":"NotSet"}'}}]
+    outputs: [{extract_from: redact, conditions: [{type: vrl, source: 'assert_eq!(.message, "TLS [sni-match] 173 ms, up 2.1 KB, down 4.8 KB, to 10.99.0.10:443: api.example.org"); assert_eq!(.audit.dest, "api.example.org"); assert!(!exists(.audit.agent))'}]}]
+  - name: "readable: a refused TLS name (NR), and one with no name"
+    inputs:
+      - {insert_at: agents, type: log, log_fields: {_UID: "980", _SYSTEMD_UNIT: "airlock-envoy.service", message: '{"connection":"7","sni":"other.example.org","flags":"NR","bytes_in":0,"bytes_out":0,"duration_ms":1}'}}
+    outputs: [{extract_from: redact, conditions: [{type: vrl, source: 'assert_eq!(.message, "REFUSED TLS [no route NR]: other.example.org")'}]}]
+  - name: "readable: a tunnel with no TLS name"
+    inputs: [{insert_at: agents, type: log, log_fields: {_UID: "980", _SYSTEMD_UNIT: "airlock-envoy.service", message: '{"connection":"8","flags":"-","bytes_in":0,"bytes_out":0,"duration_ms":15000}'}}]
+    outputs: [{extract_from: redact, conditions: [{type: vrl, source: 'assert_eq!(.message, "TLS [no route] 15.0 s, up 0 B, down 0 B: (no TLS name)"); assert!(!exists(.audit.dest))'}]}]
+  - name: "readable: web's lines, allowed and refused"
+    inputs: [{insert_at: agents, type: log, log_fields: {_UID: "981", _SYSTEMD_UNIT: "airlock-envoy-web.service", message: '{"user":"agent-web","sni":"docs.example.org","route":"web","flags":"-","upstream":"10.99.0.20:443","bytes_in":900,"bytes_out":81920,"duration_ms":2100}'}}]
+    outputs: [{extract_from: redact, conditions: [{type: vrl, source: 'assert_eq!(.log_type, "envoy-web"); assert_eq!(.message, "agent-web web [web] 2.1 s, up 900 B, down 80.0 KB, to 10.99.0.20:443: docs.example.org")'}]}]
+  - name: "readable: web refusing an internal name (DF)"
+    inputs: [{insert_at: agents, type: log, log_fields: {_UID: "981", _SYSTEMD_UNIT: "airlock-envoy-web.service", message: '{"user":"agent-web","sni":"nx.example.org","route":"web","flags":"DF"}'}}]
+    outputs: [{extract_from: redact, conditions: [{type: vrl, source: 'assert_eq!(.message, "REFUSED agent-web web [web DF]: nx.example.org")'}]}]
+  - name: "readable: an IPv6 authority's host loses its brackets and port"
+    inputs: [{insert_at: agents, type: log, log_fields: {_UID: "980", _SYSTEMD_UNIT: "airlock-envoy.service", message: '{"user":"agent","method":"CONNECT","authority":"[fd00:99::1]:443","route":"deny-connect","status":403,"flags":"-"}'}}]
+    outputs: [{extract_from: redact, conditions: [{type: vrl, source: 'assert_eq!(.audit.dest, "fd00:99::1")'}]}]
+  - name: "readable: a secret in a path is redacted in _msg and raw alike"
+    inputs: [{insert_at: agents, type: log, log_fields: {_UID: "980", _SYSTEMD_UNIT: "airlock-envoy.service", message: '{"user":"agent","method":"GET","authority":"x.example.org","path":"/a?token=s3cretvalue","route":"x-read","status":200}'}}]
+    outputs: [{extract_from: redact, conditions: [{type: vrl, source: 'assert!(!contains(string!(.message), "s3cret")); assert!(!contains(string!(.raw), "s3cret")); assert!(!contains(string!(.envoy.path), "s3cret")); assert_eq!(.audit.redacted, true)'}]}]
+  - name: "readable: Envoy's unit writing a line that isn't JSON stays a journal line, no raw"
+    inputs: [{insert_at: agents, type: log, log_fields: {_UID: "980", _SYSTEMD_UNIT: "airlock-envoy.service", message: "[warning] something"}}]
+    outputs: [{extract_from: redact, conditions: [{type: vrl, source: 'assert_eq!(.log_type, "journal"); assert_eq!(.message, "[warning] something"); assert!(!exists(.raw))'}]}]
+  - name: "readable: a kernel drop reads as prefix, protocol and the two ends"
+    inputs: [{insert_at: agents, type: log, log_fields: {_TRANSPORT: "kernel", PRIORITY: "4", message: "airlock-agents-agent-drop: IN= OUT=eth0 SRC=10.99.0.5 DST=10.99.0.53 LEN=60 TOS=0x00 PREC=0x00 TTL=64 ID=1 DF PROTO=UDP SPT=40000 DPT=53 LEN=40"}}]
+    outputs: [{extract_from: redact, conditions: [{type: vrl, source: 'assert_eq!(.message, "nft drop airlock-agents-agent-drop: UDP 10.99.0.5:40000 -> 10.99.0.53:53"); assert!(starts_with(string!(.raw), "airlock-agents-agent-drop: IN= ")); assert_eq!(.audit.kind, "nft-drop")'}]}]
+  - name: "readable: a kernel drop over IPv6 without ports (ICMPv6)"
+    inputs: [{insert_at: agents, type: log, log_fields: {_TRANSPORT: "kernel", message: "airlock-agents-agent-web-drop: IN= OUT=eth0 SRC=fd00:99::5 DST=fd00:99::1 LEN=64 PROTO=ICMPv6 TYPE=128 CODE=0"}}]
+    outputs: [{extract_from: redact, conditions: [{type: vrl, source: 'assert_eq!(.message, "nft drop airlock-agents-agent-web-drop: ICMPv6 fd00:99::5 -> fd00:99::1")'}]}]
+  - name: "readable: a journal line keeps its text, no raw; journald's fields move under journal"
+    inputs: [{insert_at: agents, type: log, log_fields: {_UID: "1100", _COMM: "claude", _EXE: "/usr/bin/node", _PID: "42", SYSLOG_IDENTIFIER: "sudo", PRIORITY: "6", message: "hello"}}]
+    outputs: [{extract_from: redact, conditions: [{type: vrl, source: 'assert_eq!(.message, "hello"); assert!(!exists(.raw)); assert_eq!(.journal._UID, "1100"); assert_eq!(.journal._EXE, "/usr/bin/node"); assert_eq!(.journal.SYSLOG_IDENTIFIER, "sudo"); assert!(!exists(._UID) && !exists(.PRIORITY)); assert_eq!(.audit.agent, "agent"); assert_eq!(.level, "info"); assert_eq!(.log_type, "journal")'}]}]
+  - name: "readable: a path padded to look like a refusal stays after Envoy's own verdict"
+    inputs: [{insert_at: agents, type: log, log_fields: {_UID: "980", _SYSTEMD_UNIT: "airlock-envoy.service", message: '{"user":"agent","method":"GET","authority":"x.example.org","path":"/a -> 403 [deny-http]","route":"x-read","status":200,"bytes_in":1,"bytes_out":1,"duration_ms":1}'}}]
+    outputs: [{extract_from: redact, conditions: [{type: vrl, source: 'assert!(starts_with(string!(.message), "agent GET 200 [x-read] 1 ms, up 1 B, down 1 B: x.example.org/a -> 403"))'}]}]

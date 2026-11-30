@@ -3478,7 +3478,11 @@ audit_render() { rm -rf "$T/ar"; "$P" --render "$T/ar" >/dev/null; }
     run vector test "$T/v.yaml" "$REPO/test/fixtures/audit-vector-tests.yaml"
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ "$output" != *failed* ]] || return 1
-    [ "$(grep -c '\.\.\. passed' <<< "$output")" -ge 132 ] || return 1
+    [ "$(grep -c '\.\.\. passed' <<< "$output")" -ge 149 ] || return 1
+    # Stream fields: only the pipeline's own fixed sets, never a field a box chooses (a host, a
+    # path): each new value would be a new stream.
+    [ "$(grep -c '_stream_fields:' "$T/v.yaml")" -eq 1 ] || return 1
+    grep -qx '      _stream_fields: log_type,host,audit.agent,audit.kind,audit.severity,level' "$T/v.yaml" || return 1
 }
 
 @test "apply with audit on: the account, the data dirs, then waits for VictoriaLogs; with it, enables the store" {

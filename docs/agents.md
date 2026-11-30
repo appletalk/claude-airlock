@@ -337,6 +337,21 @@ machine (nothing leaves it):
     credential-shaped: flagged, not only hidden). The launcher's own gh placeholder
     (`GH_TOKEN=airlock-proxy-adds-the-credential` on a box's podman command line) is no secret
     and is kept as it is.
+- **Laid out for reading** (vmui):
+  - `_msg` of an Envoy line or a kernel drop is one sentence: what Envoy decided first (who,
+    method, status, the route in brackets with a refusal's flags and reason, time and sizes from
+    the box's side), the host, path or TLS name the box chose last, after a colon, so padding in
+    a path can't fake or hide the verdict (`alice GET 200 [git.example.org-read] 12 ms, up 512 B,
+    down 3.4 KB: git.example.org/api/v1/x`, `REFUSED alice CONNECT 403 [deny-connect
+    direct_response]: evil.example.org:443`, `TLS [sni-match] 173 ms, ..., to 10.99.0.10:443:
+    api.example.org`, `nft drop <prefix>: UDP a:port -> b:port`), and `raw` keeps the line as it
+    came. A journal line's `_msg` stays its own text (prefixing the
+    sender's name would make a forged line look like sudo's), with no `raw`;
+  - `audit.dest`: the host an Envoy line is about (authority or TLS name, no port), for queries;
+  - journald's fields sit under `journal.*` (`journal._UID`, `journal._EXE`, ...), all kept;
+  - stream fields, the ones vmui lists to pick from: `log_type`, `host`, `audit.agent`,
+    `audit.kind`, `audit.severity`, `level`. Only fixed sets the pipeline sets: a host, a path or
+    anything else a box chooses would open a new stream with every value.
 
   Lines stored before an update that adds fields don't have them: `sudo airlock-audit reset`
   reads the journal back in with them (only what the journal still holds: compare its oldest

@@ -1004,7 +1004,7 @@ render_audit_redact() {
     cat <<'EOF'
   redact:
     type: remap
-    inputs: [typed]
+    inputs: [readable]
     source: |
       before = .
       . = map_values(., recursive: true) -> |v| {
@@ -1288,6 +1288,108 @@ $(for r in "${ROLES[@]}"; do printf '      if agent == "" && n >= %s && n < %s {
       } else if includes(["session", "envoy-service", "agent-process"], k) && prio <= 3 { sev = "low"
       } else if k == "session" && prio == 4 { sev = "low" }
       .audit.severity = sev
+  # What a reader sees first. _msg (message): an Envoy line or a kernel drop as one sentence, its
+  # original line kept in raw; a journal line as it came (prefixing it with the sender's name
+  # would make a forged line look like sudo's, and journald's fields keep the name anyway).
+  # audit.dest: the host an Envoy line is about, for queries (never a stream field: a box chooses
+  # it, and could make streams without end). journald's own fields move under journal.*, all of
+  # them kept, out of the way of the store's own.
+  readable:
+    type: remap
+    inputs: [typed]
+    source: |
+      k = to_string(.audit.kind) ?? ""
+      refused = ends_with(k, "-refused")
+      if .log_type != "journal" && is_object(.envoy) {
+        .raw = .message
+        e = object!(.envoy)
+        user = to_string(e.user) ?? ""
+        method = to_string(e.method) ?? ""
+        authority = to_string(e.authority) ?? ""
+        path = to_string(e.path) ?? ""
+        sni = to_string(e.sni) ?? ""
+        route = to_string(e.route) ?? ""
+        flags = to_string(e.flags) ?? ""
+        details = to_string(e.details) ?? ""
+        upstream = to_string(e.upstream) ?? ""
+        event = to_string(e.log_type) ?? ""
+        status = to_string(e.status) ?? ""
+        # Sizes from the box's side: bytes_in is what Envoy received from it (up), bytes_out what
+        # it sent back (down).
+        amounts = []
+        for_each([e.bytes_in, e.bytes_out]) -> |_i, v| {
+          b = to_int(v) ?? parse_int(to_string(v) ?? "") ?? -1
+          s = if b < 0 { "?" } else if b < 1024 { to_string(b) + " B" } else if b < 1048576 {
+            format_number(round(to_float(b) / 1024.0, precision: 1), 1) + " KB" } else { format_number(round(to_float(b) / 1048576.0, precision: 1), 1) + " MB" }
+          amounts = push(amounts, s)
+        }
+        traffic = "up " + to_string(amounts[0]) + ", down " + to_string(amounts[1])
+        d = to_int(e.duration_ms) ?? parse_int(to_string(e.duration_ms) ?? "") ?? -1
+        took = if d < 0 { "?" } else if d < 1000 { to_string(d) + " ms" } else if d < 60000 {
+          format_number(round(to_float(d) / 1000.0, precision: 1), 1) + " s" } else if d < 3600000 {
+          format_number(round(to_float(d) / 60000.0, precision: 1), 1) + " min" } else { format_number(round(to_float(d) / 3600000.0, precision: 1), 1) + " h" }
+        # What Envoy decided comes first, the text the box chose (host, path, TLS name) last, after
+        # a colon: padding in a path can't push the status or the route out of view, or fake them.
+        # The brackets: the route, and for a refusal Envoy's flags and its own reason.
+        why = if route != "" { route } else { "no route" }
+        if refused {
+          if flags != "" && flags != "-" { why = why + " " + flags }
+          if details != "" && details != "via_upstream" { why = why + " " + details }
+        }
+        lead = if refused { "REFUSED " } else { "" }
+        if user != "" { lead = lead + user + " " }
+        to = if upstream != "" && !starts_with(upstream, "envoy://") { ", to " + upstream } else { "" }
+        stats = " " + took + ", " + traffic
+        target = if sni != "" { sni } else { "(no TLS name)" }
+        msg = ""
+        if .log_type == "envoy-web" {
+          msg = lead + "web [" + why + "]"
+          if !refused { msg = msg + stats + to }
+        } else if method == "CONNECT" {
+          target = authority
+          if refused { msg = lead + "CONNECT " + status + " [" + why + "]"
+          } else if event == "DownstreamTunnelSuccessfullyEstablished" { msg = lead + "CONNECT open [" + why + "]"
+          } else if event == "DownstreamPeriodic" { msg = lead + "CONNECT open [" + why + "]" + stats
+          } else { msg = lead + "CONNECT closed [" + why + "]" + stats }
+        } else if method != "" {
+          target = authority + path
+          msg = lead + method + " " + status + " [" + why + "]"
+          if !refused { msg = msg + stats }
+        } else {
+          # An SNI listener's line: the TLS name inside a tunnel (no user: its CONNECT line has
+          # the same envoy.connection).
+          msg = lead + "TLS [" + why + "]"
+          if !refused { msg = msg + stats + to }
+        }
+        .message = msg + ": " + target
+        h = if authority != "" { authority } else { sni }
+        h = replace(h, r'^\[([^\]]*)\](?::[0-9]+)?$', "\${1}")
+        h = replace(h, r'^([^:]+):[0-9]+$', "\${1}")
+        if h != "" { .audit.dest = downcase(h) }
+      }
+      # A kernel drop: "<prefix>IN=... OUT=... SRC=... DST=... PROTO=... SPT=... DPT=...".
+      if k == "nft-drop" {
+        m = to_string(.message) ?? ""
+        parts = parse_regex(m, r'^(?P<prefix>.*?)[:\s]*\bIN=(?P<rest>.*)$') ?? {}
+        if exists(parts.rest) {
+          .raw = m
+          prefix = to_string(parts.prefix)
+          kv = parse_key_value(to_string(parts.rest), key_value_delimiter: "=", field_delimiter: " ") ?? {}
+          ends = []
+          for_each([[kv.SRC, kv.SPT], [kv.DST, kv.DPT]]) -> |_i, p| {
+            a = to_string(p[0]) ?? "?"
+            port = to_string(p[1]) ?? ""
+            if contains(a, ":") && port != "" { a = "[" + a + "]" }
+            if port != "" { a = a + ":" + port }
+            ends = push(ends, a)
+          }
+          proto = to_string(kv.PROTO) ?? "?"
+          .message = "nft drop " + prefix + ": " + proto + " " + to_string(ends[0]) + " -> " + to_string(ends[1])
+        }
+      }
+      keep = ["message", "raw", "host", "timestamp", "audit", "envoy", "level", "log_type"]
+      .journal = filter(.) -> |key, _v| { !includes(keep, key) }
+      . = filter(.) -> |key, _v| { key == "journal" || includes(keep, key) }
 $(render_audit_redact)
 sinks:
   store:
@@ -1307,7 +1409,9 @@ sinks:
     query:
       _msg_field: message
       _time_field: timestamp
-      _stream_fields: log_type,host
+      # Low-cardinality fields only, each from a fixed set the pipeline sets (vmui lists stream
+      # fields to pick from): never a host, path or anything else a box chooses.
+      _stream_fields: log_type,host,audit.agent,audit.kind,audit.severity,level
 EOF
 }
 

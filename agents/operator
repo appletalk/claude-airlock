@@ -1502,13 +1502,13 @@ if kind:
 if agent:
     f += f' audit.agent:="{agent}"'
 # Repeats collapse: consecutive lines alike in severity, kind, agent, session, redaction and their
-# whole raw text (every line of a journal message; every Envoy field) are one row with their count
+# whole raw text (every line of a journal message, a kernel drop's raw line; every Envoy field) are one row with their count
 # and when the run began, so one repeating failure can't push the rest out of view, and lines that
 # only look alike on screen (the same first line, a cut, a replaced character) stay apart. Up to
 # FETCH lines are read for that; --limit counts rows.
 FETCH = 10000
 rows = query(f"{f} | sort by (_time desc) | limit {FETCH} | fields _time, audit.severity, audit.kind, audit.agent, "
-             "audit.session, audit.redacted, log_type, _msg, envoy.method, envoy.authority, envoy.path, envoy.route, "
+             "audit.session, audit.redacted, log_type, _msg, raw, envoy.method, envoy.authority, envoy.path, envoy.route, "
              "envoy.status, envoy.sni, envoy.flags, envoy.details, envoy.listener")
 counts = {r.get("audit.severity", ""): r.get("n", "0") for r in query(f"{f} | stats by (audit.severity) count() n")}
 groups = []   # [first row (newest), oldest time, count, key, what, who, flag]
@@ -1524,7 +1524,7 @@ for r in rows:
     if r.get("audit.session"):
         who += "/" + r["audit.session"]
     flag = " (redacted)" if r.get("audit.redacted") == "true" else ""
-    raw = (r.get("_msg"),) if r.get("log_type") not in ("envoy-access", "envoy-web") else tuple(
+    raw = (r.get("raw") or r.get("_msg"),) if r.get("log_type") not in ("envoy-access", "envoy-web") else tuple(
         r.get(f) for f in ("envoy.listener", "envoy.method", "envoy.authority", "envoy.path", "envoy.route", "envoy.status",
                            "envoy.sni", "envoy.flags", "envoy.details"))
     key = (r.get("audit.severity"), r.get("audit.kind"), who, flag) + raw
@@ -1548,7 +1548,7 @@ for r, oldest, n, _, what, who, flag in groups:
             text = " ".join(f"{k.split('.', 1)[1]}={r[k]}" for k in ("envoy.listener", "envoy.method", "envoy.authority",
                             "envoy.path", "envoy.sni", "envoy.route", "envoy.status", "envoy.flags", "envoy.details") if r.get(k))
         else:
-            text = r.get("_msg") or ""
+            text = r.get("raw") or r.get("_msg") or ""
         out = []
         for part in text[:FULL_MAX].split("\n"):
             for line in textwrap.wrap(printable(part, FULL_MAX), max(20, width - 6), break_long_words=True,

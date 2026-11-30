@@ -807,6 +807,17 @@ PY
     [[ "${lines[0]}" != *"(x2"* && "${lines[1]}" != *"(x2"* ]] || { echo "$output"; return 1; }
 }
 
+@test "events: a kernel drop shows its sentence; --full and repeats use its raw line" {
+    row '{"_time":"2026-11-15T21:00:02Z","audit.severity":"high","audit.kind":"nft-drop","log_type":"journal","_msg":"nft drop p-drop: UDP 10.99.0.5:40000 -> 10.99.0.53:53","raw":"p-drop: IN= OUT=eth0 SRC=10.99.0.5 DST=10.99.0.53 ID=2 PROTO=UDP SPT=40000 DPT=53"}'
+    row '{"_time":"2026-11-15T21:00:01Z","audit.severity":"high","audit.kind":"nft-drop","log_type":"journal","_msg":"nft drop p-drop: UDP 10.99.0.5:40000 -> 10.99.0.53:53","raw":"p-drop: IN= OUT=eth0 SRC=10.99.0.5 DST=10.99.0.53 ID=1 PROTO=UDP SPT=40000 DPT=53"}'
+    COUNT=2 run "$OP" audit events --full
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$(sed -n 1p "$CALLS")" == *'log_type, _msg, raw, envoy.method'* ]] || { cat "$CALLS"; return 1; }
+    [[ "${lines[0]}" == *"nft drop p-drop: UDP 10.99.0.5:40000 -> 10.99.0.53:53" ]] || { echo "$output"; return 1; }
+    [[ "${lines[1]}" == "      p-drop: IN= OUT=eth0 SRC=10.99.0.5 DST=10.99.0.53 ID=2 PROTO=UDP SPT=40000 DPT=53" ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"(x2"* ]] || { echo "$output"; return 1; }
+}
+
 @test "events --full: each event's whole text under its row, every line cleaned and wrapped; rows alone without it" {
     row "$(printf '{"_time":"2026-11-15T20:35:15Z","audit.severity":"high","audit.kind":"privilege","audit.agent":"agent","log_type":"journal","_msg":"agent : user NOT in sudoers ; COMMAND=/usr/bin/true\\nsecond line \\u001b]52;c;aGk=\\u0007end %s"}' "$(printf 'w%.0s' $(seq 150))")"
     row '{"_time":"2026-11-15T20:35:00Z","audit.severity":"medium","audit.kind":"envoy-refused","audit.agent":"agent","log_type":"envoy-access","envoy.listener":"agent-infra","envoy.method":"CONNECT","envoy.authority":"example.org:443","envoy.route":"deny-connect","envoy.status":"403","envoy.details":"direct_response"}'
