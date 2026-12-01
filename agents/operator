@@ -1305,7 +1305,7 @@ while time.monotonic() < deadline:
     last = cur
     time.sleep(min(2, max(0, deadline - time.monotonic())))
 rows = query(f'{win} log_type:envoy-access envoy.user:="{auditor}" | sort by (_time) | limit 5001 '
-             f'| fields _time, envoy.listener, envoy.method, envoy.authority, envoy.path, envoy.status, envoy.route, envoy.bytes_in')
+             f'| fields _time, envoy.listener, envoy.method, envoy.authority, envoy.path, envoy.status, envoy.route, envoy.bytes_in, envoy.kind, envoy.refused')
 
 with open(out, "rb") as f:
     text = f.read(CAP + 1)
@@ -1336,19 +1336,30 @@ else:
                  f"{seen[2]} of {seen[1]} tunnels closed): this list may be short. Later: "
                  f"{cmd} audit events --agent {auditor} --severity info --since 1h)")
         L.append("")
-    tunnels, reqs, refused = {}, [], 0
+    tunnels, reqs, refused, icept, icept_refused = {}, [], 0, {}, 0
     for r in rows[:5000]:
         if r.get("envoy.method") == "CONNECT":
             a = printable(r.get("envoy.authority", "?"))
             tunnels[a] = tunnels.get(a, 0) + 1
+        elif r.get("envoy.kind") == "intercept":
+            # Its own model traffic, inside an intercepted tunnel: counted by endpoint, not listed
+            # (its bodies are prompts, not queries; the store has each line).
+            p = printable(r.get("envoy.authority", "?") + r.get("envoy.path", "").partition("?")[0])
+            icept[p] = icept.get(p, 0) + 1
+            icept_refused += bool(r.get("envoy.refused"))
         else:
             reqs.append(r)
     for r in reqs:
         st = r.get("envoy.status", "")
         refused += not (st.isdigit() and 200 <= int(st) < 300)
-    L.append(f"{len(reqs)} request(s) to plain-HTTP hosts and inside intercepted tunnels ({refused} not answered 2xx); "
+    L.append(f"{len(reqs)} request(s) to plain-HTTP hosts ({refused} not answered 2xx); "
              + (", ".join(f"{n} tunnel(s) to {a}" for a, n in sorted(tunnels.items())) or "no tunnels") + "."
              + (" More than 5000 lines: the first 5000 shown." if len(rows) > 5000 else ""))
+    if icept:
+        L.append(f"{sum(icept.values())} intercepted request(s) to Anthropic (its model traffic, not listed; "
+                 f"{icept_refused} refused by the check): "
+                 + ", ".join(f"{n} {p}" for p, n in sorted(icept.items(), key=lambda x: -x[1])[:8])
+                 + (", ..." if len(icept) > 8 else "") + ".")
     L.append("(Requests inside a tunnel Envoy doesn't intercept are TLS it doesn't open: not listed.")
     L.append(" Requests after the window, from a box that outlived the run, aren't either.)")
     L.append("")

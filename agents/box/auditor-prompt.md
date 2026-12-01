@@ -95,6 +95,7 @@ its own; `hits` is an endpoint, not a pipe), `field_names`,
   `envoy.refused` names the check's rule when it refused (a 400, `_msg` `REFUSED ... rule ...`);
   `envoy.would_refuse` names a rule that would have refused, in log mode (`_msg` `WOULD REFUSE`):
   `unknown-path` is an endpoint not on the proxy's list. Session ids in paths read `cse_MASKED`.
+  Its host (`envoy.host`, copied to `envoy.authority`) is the agent's Host header: its text.
 - journald's fields, under `journal.`: `journal._UID`, `journal._SYSTEMD_UNIT`,
   `journal._SYSTEMD_USER_UNIT`, `journal._EXE`, `journal._COMM`, `journal._PID`,
   `journal.PRIORITY` (lines stored before this layout have them without the `journal.` prefix).
