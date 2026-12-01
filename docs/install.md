@@ -167,6 +167,10 @@ What holds against the box is Claude Code's managed settings,
   messaging reaches across machines over Remote Control, so any session on the account
   could otherwise steer a box. Driving the box yourself from the app over Remote Control is
   unaffected.
+- ask you before the box's Claude sends a message to a session on another machine
+  (`isolatePeerMachines`), even in auto or bypass mode. Messages to its own subagents and to
+  sessions on the same machine are unaffected. It does not hide the account's other sessions:
+  the box can still list them while it is on Remote Control.
 
 The launcher mounts the file read-only from the install into every box (the image carries
 a copy too). Claude applies it after every settings file the box can write (its

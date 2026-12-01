@@ -9,5 +9,6 @@
     ]
   },
   "disableRemoteControl": true,
-  "crossSessionInbound": "refuse"
+  "crossSessionInbound": "refuse",
+  "isolatePeerMachines": true
 }

@@ -1,15 +1,17 @@
 #!/usr/bin/env bats
 # config/host-managed-settings.json, the managed settings docs/setup.md has the operator install
 # for the host's own Claude: valid JSON that keeps it off Remote Control, refuses other sessions'
-# messages and denies artifacts and cloud triggers.
+# messages, makes its own to another machine wait for approval, and denies artifacts and cloud
+# triggers.
 
-@test "host managed settings: no Remote Control, no inbound messages, artifacts and triggers denied" {
+@test "host managed settings: no Remote Control, no inbound messages, outbound to other machines approved, artifacts and triggers denied" {
     f="$BATS_TEST_DIRNAME/../config/host-managed-settings.json"
     python3 -I - "$f" <<'P'
 import json, sys
 s = json.load(open(sys.argv[1]))
 assert s["disableRemoteControl"] is True, s
 assert s["crossSessionInbound"] == "refuse", s
+assert s["isolatePeerMachines"] is True, s
 assert sorted(s["permissions"]["deny"]) == ["Artifact", "ArtifactCheck", "ArtifactComments", "ArtifactData", "RemoteTrigger"], s
 P
 }

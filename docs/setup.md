@@ -36,12 +36,14 @@ outside every boundary. Lock it down once, as root:
 sudo install -D -m 0644 config/host-managed-settings.json /etc/claude-code/managed-settings.json
 ```
 
-If that file already exists, merge these keys into it instead. They do three things:
+If that file already exists, merge these keys into it instead. They do four things:
 
 - **No Remote Control on the host** (`disableRemoteControl`). Claude's cross-session messaging
   runs over Remote Control and links every session on your account, so without this a session in
   a box (or an agent user's session) can list your host session and send it messages.
 - **No messages from other sessions** (`crossSessionInbound: refuse`), for the same reason.
+- **Approval before a message to another machine** (`isolatePeerMachines`): should Remote Control
+  come back on, the host's Claude still asks you before it messages a session elsewhere.
 - **No artifacts or cloud triggers** (the `deny` list): they are account-level state any session
   on the account can read or start.
 

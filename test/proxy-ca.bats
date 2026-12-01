@@ -91,6 +91,9 @@ box_md() { cat "$(state_dir "$P")/dot-claude/CLAUDE.md"; }
   [ "$(cat "$SNAP/ca")" = "$PEM" ]
   grep -q 'Anthropic traffic is inspected' <<< "$(box_md)"
   grep -q 'airlock-envoy:' <<< "$(box_md)"
+  # what the CA can do, so the box's Claude doesn't overstate it ("any HTTPS site")
+  grep -q "vouch only for Anthropic's two API hosts" <<< "$(box_md)"
+  grep -q 'cannot impersonate any' <<< "$(box_md)"
 }
 
 @test "a CA with two certificates (a rotation's overlap, a chain): used" {

@@ -522,11 +522,14 @@ _airlock_box_intercept_note() {
 ## Your Anthropic traffic is inspected (written at launch)
 
 The egress proxy reads and checks this box's requests to Anthropic (it trusts the proxy's CA
-for that, through NODE_EXTRA_CA_CERTS). It refuses requests that would have Anthropic fetch or
-reach something on the box's behalf: server-side web search and fetch, MCP servers reached by
-the API, documents by URL. Such a refusal is HTTP 400 with a message starting "airlock-envoy:";
-it is the operator's policy, not an outage. Don't retry it or look for a way around it: say
-what was refused and carry on without it.
+for that, through NODE_EXTRA_CA_CERTS). That CA can vouch only for Anthropic's two API hosts,
+and its signing key was destroyed after it made their certificates: it cannot impersonate any
+other site. Once the proxy inspects (the operator turns it on after the box trusts the CA), it
+refuses requests that would have Anthropic fetch or reach something on the box's behalf:
+server-side web search and fetch, MCP servers reached by the API, documents by URL. Such a
+refusal is HTTP 400 with a message starting "airlock-envoy:"; it is the operator's policy,
+not an outage. Don't retry it or look for a way around it: say what was refused and carry on
+without it.
 EOF
 }
 _airlock_box_directives() {

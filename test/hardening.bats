@@ -275,6 +275,13 @@ _box_settings() { cat "$(state_dir "$1")/dot-claude/settings.json" 2>/dev/null; 
   [ "$(jq -r '.crossSessionInbound' "$BATS_TEST_DIRNAME/../image/managed-settings.json")" = refuse ]
 }
 
+# And the other way: a message from the box to a session on another machine waits for the
+# human's approval, even in auto or bypass mode (a true from any scope holds; subagents and
+# sessions on the same machine are not affected).
+@test "the image's managed settings make a message to another machine's session wait for approval" {
+  [ "$(jq -r '.isolatePeerMachines' "$BATS_TEST_DIRNAME/../image/managed-settings.json")" = true ]
+}
+
 # Hooks run commands on events; managed-only hooks refuse every other source (user, project,
 # local), so a box cannot plant one for its next session or the workspace's next box.
 @test "the image's managed settings allow managed hooks only" {
