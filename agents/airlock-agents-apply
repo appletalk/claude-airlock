@@ -1661,7 +1661,9 @@ elif [ -z "$ROOT" ] || [ -n "${AIRLOCK_AGENTS_ENVOY_LIST:-}" ]; then
     done
     # The auditor reads what the agents did, and its model is injectable by what it reads: its
     # listeners reach Anthropic (the built-in anthropic listener's names) and the audit store
-    # (plain HTTP, rules victoria-logs, no credential), nothing else.
+    # (plain HTTP, rules victoria-logs, no credential), nothing else. Interception of its
+    # Anthropic tunnel (airlock-envoy's intercept line) reaches nothing new: it reads and checks
+    # what already goes there.
     if [ -n "$AUDITOR" ]; then
         anth="$(awk '$1 == "anthropic" && $2 !~ /^(http:|web$|client$)/ { print $2 }' <<< "$envoy_list")"
         store=0
@@ -1670,6 +1672,9 @@ elif [ -z "$ROOT" ] || [ -n "${AIRLOCK_AGENTS_ENVOY_LIST:-}" ]; then
             while read -r _ d rest; do
                 case "$d" in
                     client|web) ;;
+                    intercept)
+                        [ "${rest%% *}" = anthropic ] \
+                            || pause "airlock-envoy listener $l is $AUDITOR's and intercepts $rest: an auditor's listener reaches Anthropic and the audit store only" ;;
                     http://*)
                         # the store's own socket only: another victoria-logs host (a site's main
                         # log store) would hand the auditor's model logs that were never redacted

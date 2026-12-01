@@ -1187,7 +1187,7 @@ audit_render() { rm -rf "$T/ar"; "$P" --render "$T/ar" >/dev/null; }
     [[ "$output" == *"ok   /srv/agent-inbox root 0755, pastes/ and airlock/ alice:agent 2750, airlock/ readable by agent-web and agent-guard and agent-audit"* ]] || { echo "$output" | grep inbox; return 1; }
 }
 
-@test "an auditor's Envoy listeners: Anthropic and the store's socket only; anything else pauses" {
+@test "an auditor's Envoy listeners: Anthropic and the store's socket only, interception of Anthropic allowed; anything else pauses" {
     audit_site "auditor  agent-audit  uid 1103 subuid 1400000 home 1G"
     "$P" --user-conf agent-audit > "$E/agent-audit.conf"
     mkdir -p "$R/home/agent-audit"
@@ -1202,10 +1202,18 @@ log-journal on'
     run "$P"
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ "$output" != *"no airlock-envoy listener of agent-audit's reaches the audit store"* ]] || return 1
+    # its Anthropic tunnel intercepted (prepare or on): nothing new reached, no pause
+    for icept in "agent-audit-store intercept anthropic prepare paths log content enforce" \
+                 "agent-audit-store intercept anthropic on paths enforce content enforce"; do
+        printf '%s\n%s\n' "$good" "$icept" > "$AIRLOCK_AGENTS_ENVOY_LIST"
+        run "$P"
+        [ "$status" -eq 0 ] || { echo "paused on: $icept"; echo "$output"; return 1; }
+    done
     for extra in "agent-audit-store http://logs.example.org rules victoria-logs" \
                  "agent-audit-store http://git.example.org rules forgejo credential forgejo" \
                  "agent-audit-store http://audit2.internal rules victoria-logs socket /run/other/vl.sock" \
-                 "agent-audit-store example.org:443" "agent-audit-store web"; do
+                 "agent-audit-store example.org:443" "agent-audit-store web" \
+                 "agent-audit-store intercept other on"; do
         printf '%s\n%s\n' "$good" "$extra" > "$AIRLOCK_AGENTS_ENVOY_LIST"
         run "$P"
         [ "$status" -ne 0 ] || { echo "accepted: $extra"; return 1; }
