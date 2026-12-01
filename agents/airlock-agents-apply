@@ -1375,9 +1375,9 @@ $(for r in "${ROLES[@]}"; do printf '      if agent == "" && n >= %s && n < %s {
         # Token counts Envoy read from the answer's usage (numbers only).
         if icept {
           # null (no usage on this answer: Remote Control, a GET, the login host) is missing, not 0
-          ti = if e.input_tokens == null { -1 } else { to_int(e.input_tokens) ?? parse_int(to_string(e.input_tokens) ?? "") ?? -1 }
-          to_ = if e.output_tokens == null { -1 } else { to_int(e.output_tokens) ?? parse_int(to_string(e.output_tokens) ?? "") ?? -1 }
-          tc = if e.cache_read_tokens == null { -1 } else { to_int(e.cache_read_tokens) ?? parse_int(to_string(e.cache_read_tokens) ?? "") ?? -1 }
+          ti = if !(is_integer(e.input_tokens) || is_string(e.input_tokens)) { -1 } else { to_int(e.input_tokens) ?? parse_int(to_string(e.input_tokens) ?? "") ?? -1 }
+          to_ = if !(is_integer(e.output_tokens) || is_string(e.output_tokens)) { -1 } else { to_int(e.output_tokens) ?? parse_int(to_string(e.output_tokens) ?? "") ?? -1 }
+          tc = if !(is_integer(e.cache_read_tokens) || is_string(e.cache_read_tokens)) { -1 } else { to_int(e.cache_read_tokens) ?? parse_int(to_string(e.cache_read_tokens) ?? "") ?? -1 }
           if ti >= 0 || to_ >= 0 {
             tis = if ti >= 0 { to_string(ti) } else { "?" }
             tos = if to_ >= 0 { to_string(to_) } else { "?" }

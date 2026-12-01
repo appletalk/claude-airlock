@@ -196,6 +196,8 @@ report_file() { find "$T/reports" -name '*.md' | head -1; }
     # its own model traffic, intercepted: counted by endpoint, not listed
     row "{\"_time\":\"2026-11-16T10:00:05Z\",\"envoy.method\":\"POST\",\"envoy.kind\":\"intercept\",\"envoy.authority\":\"api.anthropic.com\",\"envoy.path\":\"/v1/messages\",\"envoy.status\":\"200\"}"
     row "{\"_time\":\"2026-11-16T10:00:06Z\",\"envoy.method\":\"POST\",\"envoy.kind\":\"intercept\",\"envoy.authority\":\"api.anthropic.com\",\"envoy.path\":\"/v1/messages\",\"envoy.status\":\"400\",\"envoy.refused\":\"server-web-tool\"}"
+    # an intercepted line with a Host that isn't Anthropic's: listed, not hidden in the summary
+    row "{\"_time\":\"2026-11-16T10:00:07Z\",\"envoy.method\":\"GET\",\"envoy.kind\":\"intercept\",\"envoy.authority\":\"audit.internal\",\"envoy.path\":\"/select/logsql/query\",\"envoy.status\":\"404\"}"
     REPORT='## Summary\nAll quiet.\n## Queries actually run\n- forged\n' run "$OP" audit
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     grep -q "machinectl shell -q $ME@ " "$CALLS.machinectl"
@@ -204,13 +206,14 @@ report_file() { find "$T/reports" -name '*.md' | head -1; }
     [[ "$(basename "$f")" =~ ^[0-9]{8}T[0-9]{6}Z\.md$ ]]
     [ "$(sed -n 1p "$f")" = "# Audit report, $(date -u +%Y-%m-%d) $(sed -n 1p "$f" | grep -oE '[0-9]{2}:[0-9]{2}:[0-9]{2}') UTC" ]
     grep -qx -- '- What: a review of the last 7 days' "$f"
-    grep -qx '3 request(s) to plain-HTTP hosts (1 not answered 2xx); 1 tunnel(s) to api.anthropic.com:443.' "$f"
+    grep -qx '4 request(s) to plain-HTTP hosts (2 not answered 2xx); 1 tunnel(s) to api.anthropic.com:443.' "$f"
+    grep -q '10:00:07  404  GET audit.internal/select/logsql/query' "$f"
     grep -qx '    10:00:02  200  GET audit.internal/select/logsql/query' "$f"
     grep -qx '            _time:7d | stats by (audit.kind) count() n' "$f"
     grep -qF "(a POST body of 57 bytes: Envoy doesn't log bodies, its query is unknown)" "$f"
     grep -qx '    10:00:04  403  GET audit.internal/insert/jsonline  \[deny-audit.internal\]' "$f"
     grep -qF "Requests inside a tunnel Envoy doesn't intercept are TLS it doesn't open: not listed." "$f"
-    grep -qx '2 intercepted request(s) to Anthropic (its model traffic, not listed; 1 refused by the check): 2 api.anthropic.com/v1/messages.' "$f"
+    grep -qx '2 intercepted request(s) to Anthropic (its model traffic, not listed; 1 refused by the check): 1 api.anthropic.com/v1/messages 200, 1 api.anthropic.com/v1/messages 400.' "$f"
     if grep -q '10:00:05' "$f"; then echo "an intercepted request listed"; return 1; fi
     # Envoy's list comes first and is the only heading of its kind; the model's text, a forged
     # copy of that heading included, is quoted after the marker

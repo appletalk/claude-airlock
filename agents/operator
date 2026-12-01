@@ -1341,10 +1341,12 @@ else:
         if r.get("envoy.method") == "CONNECT":
             a = printable(r.get("envoy.authority", "?"))
             tunnels[a] = tunnels.get(a, 0) + 1
-        elif r.get("envoy.kind") == "intercept":
-            # Its own model traffic, inside an intercepted tunnel: counted by endpoint, not listed
-            # (its bodies are prompts, not queries; the store has each line).
-            p = printable(r.get("envoy.authority", "?") + r.get("envoy.path", "").partition("?")[0])
+        elif r.get("envoy.kind") == "intercept" and r.get("envoy.authority") in ("api.anthropic.com", "platform.claude.com"):
+            # Its own model traffic, inside an intercepted tunnel: counted by endpoint and status,
+            # not listed (its bodies are prompts, not queries; the store has each line). The host
+            # is the box's Host header: only Anthropic's two count here; any other is listed below.
+            p = printable(r.get("envoy.authority", "?") + r.get("envoy.path", "").partition("?")[0]
+                          + " " + (r.get("envoy.status") or "?"))
             icept[p] = icept.get(p, 0) + 1
             icept_refused += bool(r.get("envoy.refused"))
         else:
