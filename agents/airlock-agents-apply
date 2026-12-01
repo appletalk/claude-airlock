@@ -1220,6 +1220,11 @@ $(for r in "${ROLES[@]}"; do printf '      if agent == "" && n >= %s && n < %s {
         parsed, err = parse_json(to_string(.message) ?? "")
         if err == null && is_object(parsed) {
           .envoy = parsed
+          # An intercepted request's line (kind intercept) names its host as host: authority
+          # too, so every reader (queries, the report, audit.dest) finds it where the others are.
+          if (to_string(.envoy.kind) ?? "") == "intercept" && (to_string(.envoy.authority) ?? "") == "" {
+            .envoy.authority = to_string(.envoy.host) ?? ""
+          }
           .log_type = if unit == "airlock-envoy-web.service" { "envoy-web" } else { "envoy-access" }
         }
       }
@@ -1284,6 +1289,13 @@ $(for r in "${ROLES[@]}"; do printf '      if agent == "" && n >= %s && n < %s {
         # one, else logind's c<N>), so the line stays visible below the default medium view.
         sev = "low"
       } else if ends_with(k, "-refused") || k == "login" || k == "journald-suppressed" { sev = "medium"
+      } else if k == "envoy-allowed" && contains(to_string(.envoy.would_refuse) ?? "", "unknown-path") {
+        # An intercepted request on an endpoint not on the list, let through (paths log): what
+        # the path list needs before enforce, so it shows in the default view.
+        sev = "medium"
+      } else if k == "envoy-allowed" && (to_string(.envoy.would_refuse) ?? "") != "" {
+        # A content rule in log mode (a web agent's research tools, say): expected, but kept.
+        sev = "low"
       } else if k == "store" && prio <= 3 { sev = "medium"
       } else if k == "session" && match(unit, r'^user@($ualt)[.]service$') && (to_string(._EXE) ?? "") == "/usr/lib/systemd/systemd" &&
           includes(["", "init.scope"], to_string(._SYSTEMD_USER_UNIT) ?? "") && starts_with(to_string(.message) ?? "", "Failed to connect to system bus") {
@@ -1313,6 +1325,13 @@ $(for r in "${ROLES[@]}"; do printf '      if agent == "" && n >= %s && n < %s {
         authority = to_string(e.authority) ?? ""
         path = to_string(e.path) ?? ""
         sni = to_string(e.sni) ?? ""
+        icept = (to_string(e.kind) ?? "") == "intercept"
+        # The check's own words only (rule names are Envoy's constants): the request's type
+        # (refused_type, model) is the box's text and stays in envoy.*.
+        rule = to_string(e.refused) ?? ""
+        would = to_string(e.would_refuse) ?? ""
+        if !match(rule, r'^[a-z0-9,-]*$') { rule = "?" }
+        if !match(would, r'^[a-z0-9,-]*$') { would = "?" }
         route = to_string(e.route) ?? ""
         flags = to_string(e.flags) ?? ""
         details = to_string(e.details) ?? ""
@@ -1347,10 +1366,24 @@ $(for r in "${ROLES[@]}"; do printf '      if agent == "" && n >= %s && n < %s {
           if flags != "" && flags != "-" { why = why + " " + flags }
           if details != "" && details != "via_upstream" { why = why + " " + details }
         }
-        lead = if refused { "REFUSED " } else { "" }
+        if icept && rule != "" { why = why + " rule " + rule }
+        if icept && would != "" { why = why + " would refuse " + would }
+        lead = if refused { "REFUSED " } else if icept && would != "" { "WOULD REFUSE " } else { "" }
         if user != "" { lead = lead + user + " " }
         to = if upstream != "" && !starts_with(upstream, "envoy://") { ", to " + upstream } else { "" }
         stats = " " + took + ", " + traffic
+        # Token counts Envoy read from the answer's usage (numbers only).
+        if icept {
+          ti = to_int(e.input_tokens) ?? parse_int(to_string(e.input_tokens) ?? "") ?? -1
+          to_ = to_int(e.output_tokens) ?? parse_int(to_string(e.output_tokens) ?? "") ?? -1
+          tc = to_int(e.cache_read_tokens) ?? parse_int(to_string(e.cache_read_tokens) ?? "") ?? -1
+          if ti >= 0 || to_ >= 0 {
+            tis = if ti >= 0 { to_string(ti) } else { "?" }
+            tos = if to_ >= 0 { to_string(to_) } else { "?" }
+            stats = stats + ", tokens in " + tis + " out " + tos
+            if tc > 0 { stats = stats + " cache " + to_string(tc) }
+          }
+        }
         target = if sni != "" { sni } else if authority != "" && .log_type == "envoy-web" { authority } else { "(no TLS name)" }
         msg = ""
         if .log_type == "envoy-web" {

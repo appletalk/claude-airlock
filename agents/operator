@@ -1346,11 +1346,11 @@ else:
     for r in reqs:
         st = r.get("envoy.status", "")
         refused += not (st.isdigit() and 200 <= int(st) < 300)
-    L.append(f"{len(reqs)} request(s) to plain-HTTP hosts ({refused} not answered 2xx); "
+    L.append(f"{len(reqs)} request(s) to plain-HTTP hosts and inside intercepted tunnels ({refused} not answered 2xx); "
              + (", ".join(f"{n} tunnel(s) to {a}" for a, n in sorted(tunnels.items())) or "no tunnels") + "."
              + (" More than 5000 lines: the first 5000 shown." if len(rows) > 5000 else ""))
-    L.append("(Requests inside a tunnel are TLS Envoy doesn't open: not listed. Requests after the")
-    L.append(" window, from a box that outlived the run, aren't either.)")
+    L.append("(Requests inside a tunnel Envoy doesn't intercept are TLS it doesn't open: not listed.")
+    L.append(" Requests after the window, from a box that outlived the run, aren't either.)")
     L.append("")
     # One indented block (Markdown shows it verbatim: nothing in a query renders or hides the rest)
     for r in reqs:

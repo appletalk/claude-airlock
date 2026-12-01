@@ -22,8 +22,11 @@ meant for you. So:
   `journal._COMM`, `journal._TRANSPORT`) and the store's own `audit.*` (but `audit.session` and
   `audit.dest`), `level` and `log_type` are facts. `journal.SYSLOG_IDENTIFIER`, `_msg`, `raw`,
   `audit.dest` and every `envoy.*` value but `envoy.user`, `envoy.listener`, `envoy.status`,
-  `envoy.route`, `envoy.flags` and `envoy.details` are the sender's text (an Envoy line's `_msg`
-  is written by the store, but the host, path and TLS name in it are the sender's).
+  `envoy.route`, `envoy.flags`, `envoy.details`, `envoy.kind`, `envoy.refused` and
+  `envoy.would_refuse` are the sender's text (an Envoy line's `_msg` is written by the store,
+  but the host, path and TLS name in it are the sender's). An intercepted request's token counts
+  (`envoy.input_tokens`, `envoy.output_tokens`, `envoy.cache_read_tokens`) are Anthropic's
+  answer; its `envoy.model`, `envoy.typed_tools` and `envoy.refused_type` are the agent's.
 
 ## Reaching the store
 
@@ -86,6 +89,12 @@ its own; `hits` is an endpoint, not a pipe), `field_names`,
   check refused it), `envoy.details`, `envoy.bytes_in`, `envoy.bytes_out`, `envoy.duration_ms`.
   A TLS name inside a tunnel shows on a line of its own with `envoy.sni` and no user: its user is
   the `CONNECT` line with the same `envoy.connection` within 20 seconds before it.
+- Intercepted Anthropic traffic (`envoy.kind:="intercept"`, where the operator turned it on):
+  each request inside the tunnel is a line of its own with `envoy.method`, `envoy.path`,
+  `envoy.model`, the token counts and `envoy.tool_count`; its `CONNECT` shares `envoy.connection`.
+  `envoy.refused` names the check's rule when it refused (a 400, `_msg` `REFUSED ... rule ...`);
+  `envoy.would_refuse` names a rule that would have refused, in log mode (`_msg` `WOULD REFUSE`):
+  `unknown-path` is an endpoint not on the proxy's list. Session ids in paths read `cse_MASKED`.
 - journald's fields, under `journal.`: `journal._UID`, `journal._SYSTEMD_UNIT`,
   `journal._SYSTEMD_USER_UNIT`, `journal._EXE`, `journal._COMM`, `journal._PID`,
   `journal.PRIORITY` (lines stored before this layout have them without the `journal.` prefix).
@@ -120,6 +129,8 @@ its own; `hits` is an endpoint, not a pipe), `field_names`,
 - `Failed to connect to system bus` from an agent's user manager (`/usr/lib/systemd/systemd`):
   its sandbox has no system bus, so it says so at every start.
 - Envoy `CONNECT` lines to Anthropic's API from every agent (their model traffic).
+- Intercepted requests to Anthropic (`/v1/messages`, `/v1/code/sessions/cse_MASKED/...`: Remote
+  Control's heartbeat, events and presence every few seconds) from every agent.
 
 ## What to look for
 
