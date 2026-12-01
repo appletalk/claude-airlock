@@ -1354,6 +1354,7 @@ if [ "${1:-}" = "egress" ]; then
   _egleave() {
     if _egress_is_proxy "$_egmode"; then
       echo "  This leaves proxy mode: the box gets a network again, limited by the in-box firewall."
+      [ "$_REQUIRE_INTERCEPT" = 0 ] || echo "  Interception is required here (AIRLOCK_REQUIRE_INTERCEPT): launches are refused outside proxy mode."
     fi
   }
   _egwrite() {   # store a resolved group list; empty -> minimal
@@ -1367,6 +1368,9 @@ if [ "${1:-}" = "egress" ]; then
   case "${2:-show}" in
     show|list)
       echo "egress for $_egname:"
+      if [ "$_REQUIRE_INTERCEPT" = 1 ] && ! _egress_is_proxy "$_egmode"; then
+        echo "  interception required (AIRLOCK_REQUIRE_INTERCEPT) and the posture is not a proxy: launches are refused"
+      fi
       if ! _egress_posture_valid "$_egmode"; then
         echo "  posture: '$_egmode' is not minimal, dev, proxy or a group list; launches are REFUSED"
         echo "  (fix AIRLOCK_EGRESS_MODE in $CONFIG_FILE, or set one: airlock egress minimal | dev | proxy SOCKET)"
@@ -2215,9 +2219,10 @@ if _egress_is_proxy "$EGRESS_MODE"; then
     exit 1
   fi
   EGRESS_PROXY="$_egc"
-  if [ "$_REQUIRE_INTERCEPT" = 1 ] && ! { _airlock_proxy_ca "$EGRESS_PROXY" >/dev/null 2>&1 && [ -n "$_PROXY_CA" ]; }; then
+  if [ "$_REQUIRE_INTERCEPT" = 1 ] && ! { _riwhy="$(_airlock_proxy_ca "$EGRESS_PROXY" 2>&1 >/dev/null)" && _airlock_proxy_ca "$EGRESS_PROXY" >/dev/null 2>&1 && [ -n "$_PROXY_CA" ]; }; then
     echo "claude-airlock: interception is required here (AIRLOCK_REQUIRE_INTERCEPT), and the proxy" >&2
     echo "  publishes no usable interception CA beside $EGRESS_PROXY; not launching." >&2
+    [ -z "${_riwhy:-}" ] || echo "  ${_riwhy#claude-airlock: }" >&2
     echo "  The listener needs an 'intercept ... anthropic prepare|on' line (airlock-envoy), or this" >&2
     echo "  project another socket: airlock egress proxy SOCKET. airlock egress show says why." >&2
     exit 1
@@ -3015,6 +3020,10 @@ if [ -n "$EGRESS_PROXY" ]; then
   # Claude Code. Never otherwise: without a published CA the box trusts nothing extra.
   if _airlock_proxy_ca "$_kc" && [ -n "$_PROXY_CA" ]; then
     args+=( -v "$_PROXY_CA:/etc/airlock-box/proxy-ca.crt:ro" -e "NODE_EXTRA_CA_CERTS=/etc/airlock-box/proxy-ca.crt" )
+  elif [ "$_REQUIRE_INTERCEPT" = 1 ]; then
+    # Checked above; changed since (a rotation, a mode): still required, so still refused.
+    echo "claude-airlock: interception is required here, and the CA beside $_kc is no longer usable; not launching." >&2
+    exit 1
   fi
 fi
 # The box's CLAUDE.md, written each launch (whatever the box left there is replaced), in layers:

@@ -275,3 +275,24 @@ MIIB
   [[ "$output" == *"interception required (AIRLOCK_REQUIRE_INTERCEPT): met"* ]]
 }
 
+@test "interception required from the environment, config 0: still required" {
+  export TEST_AIRLOCK_CONFIG="$BATS_TEST_TMPDIR/config"
+  printf 'AIRLOCK_REQUIRE_INTERCEPT=0\n' > "$TEST_AIRLOCK_CONFIG"
+  AIRLOCK_REQUIRE_INTERCEPT=1 run _launch "$P"
+  [ "$status" -ne 0 ]; refute launched
+}
+
+@test "interception required, a CA not root's: the refusal says why" {
+  ca; owns 1000 "$C"
+  AIRLOCK_REQUIRE_INTERCEPT=1 run _launch "$P"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"must be root's"* ]]
+}
+
+@test "egress show and posture changes say interception is required outside proxy mode" {
+  AIRLOCK_REQUIRE_INTERCEPT=1 run _launch "$P" egress minimal
+  [[ "$output" == *"launches are refused outside proxy mode"* ]]
+  AIRLOCK_REQUIRE_INTERCEPT=1 run _launch "$P" egress show
+  [[ "$output" == *"the posture is not a proxy: launches are refused"* ]]
+}
+
