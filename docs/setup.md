@@ -45,7 +45,8 @@ If that file already exists, merge these keys into it instead. They do five thin
 - **Approval before a message to another machine** (`isolatePeerMachines`): should Remote Control
   come back on, the host's Claude still asks you before it messages a session elsewhere.
 - **No artifacts or cloud triggers** (the `deny` list): they are account-level state any session
-  on the account can read or start.
+  on the account can read or start. The list also keeps Claude's file tools off the login file
+  (`~/.claude/.credentials.json`), which Claude Code reads itself.
 - **No claude.ai connectors** (`ENABLE_CLAUDEAI_MCP_SERVERS=false`): the account's connectors
   stay out of the host session, as they do in every box.
 

@@ -13,7 +13,7 @@ assert s["disableRemoteControl"] is True, s
 assert s["crossSessionInbound"] == "refuse", s
 assert s["isolatePeerMachines"] is True, s
 assert s["env"] == {"ENABLE_CLAUDEAI_MCP_SERVERS": "false"}, s
-assert sorted(s["permissions"]["deny"]) == ["Artifact", "ArtifactCheck", "ArtifactComments", "ArtifactData", "RemoteTrigger"], s
+assert sorted(s["permissions"]["deny"]) == ["Artifact", "ArtifactCheck", "ArtifactComments", "ArtifactData", "Edit(~/.claude/.credentials.json)", "Read(~/.claude/.credentials.json)", "RemoteTrigger"], s
 P
 }
 
