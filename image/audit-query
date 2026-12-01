@@ -10,7 +10,7 @@
 # <store>: the store's host (the auditor's prompt names it); the proxy reaches nothing else.
 # <endpoint>: query, hits, stats_query, stats_query_range, field_names, field_values, streams.
 # <param>: step, start, end, limit, field, offset. Output: at most 500 lines, each cut at 4000
-# characters, from at most 4 MB of answer (a note says when lines were left out). Exit status:
+# characters, from at most 4 MB of answer (a note says when it was cut). Exit status:
 # 0, 2 for a refused argument, curl's for a failure (an HTTP error status included).
 set -u
 export LC_ALL=C
@@ -38,7 +38,13 @@ trap 'rm -f "$tmp"' EXIT
 curl -q -sS --fail-with-body --proto =http --max-redirs 0 --max-time 60 \
   -G "http://$host/select/logsql/$ep" "${args[@]}" 2>&1 | head -c 4000000 > "$tmp"
 rc=${PIPESTATUS[0]}
-n=$(wc -l < "$tmp")
+size=$(wc -c < "$tmp") n=$(wc -l < "$tmp")
 head -n 500 "$tmp" | cut -c1-4000
-[ "$n" -le 500 ] || echo "audit-query: $n lines, the first 500 shown: narrow the query or end it with | limit"
+if [ "$size" -ge 4000000 ]; then
+  # The cap, not a failure: curl stopped because head stopped reading (its 23).
+  echo "audit-query: the answer passed 4 MB and was cut there: narrow the query or end it with | limit"
+  [ "$rc" != 23 ] || rc=0
+elif [ "$n" -gt 500 ]; then
+  echo "audit-query: $n lines, the first 500 shown: narrow the query or end it with | limit"
+fi
 exit "$rc"

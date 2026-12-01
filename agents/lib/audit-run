@@ -1,11 +1,12 @@
 #!/bin/bash
 # audit-run: one auditor run (docs/agents.md, Audit), in the auditor user's manager, started by
 # the operator's `<command> audit`. A fresh one-shot Claude in a box: an empty workspace and memory
-# dir, the auditor's instructions, Bash for curl to the audit store (and a few text tools for its
-# answers), nothing else; capped in time and turns. The report (Claude's last message) goes to
+# dir, the auditor's instructions, Bash for audit-query alone (one query to the audit store),
+# nothing else; capped in time and turns. The report (Claude's last message) goes to
 # stdout; the operator command cleans it, adds the queries Envoy logged for this user and writes
-# the report file, which this user never sees. Its tools can write files (curl -o), so before
-# each run everything the box could have written is removed: the workspace, its memory dir, the
+# the report file, which this user never sees. Before each run everything the box could have
+# written is removed, and the workspace must be empty (Claude Code reads files in its working
+# directory without a rule; the login, outside it, stays out of reach): the workspace, its memory dir, the
 # launcher's dot-claude (settings, transcripts, todos) but the login, claude.json but the account
 # fields, ~/.claude/projects, the launcher's scratch dir and artifact stores for the workspace.
 # What one run wrote can't steer the next, except the login file itself (the box must write it:
@@ -22,9 +23,9 @@ AIRLOCK="${AGENTS_AUDIT_AIRLOCK:-$HOME/.local/bin/airlock}"                # tes
 PROMPT="${AGENTS_AUDIT_PROMPT:-$AGENTS_SHARE/box/auditor-prompt.md}"
 TIMEOUT="${AGENTS_AUDIT_TIMEOUT:-20m}"
 TURNS=60
-# Its tools: Bash, for what managed-settings-auditor.json's allow list names (curl and text tools; no
-# sort or uniq, they write files). That list alone counts there (allowManagedPermissionRulesOnly), so
-# none is passed here: Claude would only say it ignores it, into the report.
+# Its tools: Bash, for what managed-settings-auditor.json's allow list names (audit-query alone).
+# That list alone counts there (allowManagedPermissionRulesOnly), so none is passed here: Claude
+# would only say it ignores it, into the report.
 ws="$HOME/audit"                                  # one workspace for every run: one login
 export PATH=/usr/local/bin:/usr/bin
 

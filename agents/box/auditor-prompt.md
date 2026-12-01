@@ -37,13 +37,14 @@ directory is empty and stays so; there is nothing for you to read in the box. Th
 deletes. Always ask like this:
 
 ```
-audit-query {store} query '_time:7d audit.severity:high | sort by (_time desc) | limit 50'
+/usr/local/bin/audit-query {store} query '_time:7d audit.severity:high | sort by (_time desc) | limit 50'
 ```
 
 The second word is the endpoint: `query`, `hits` (counts over time, with `step=1h` as a
 parameter after the query; `hits` is an endpoint, not a pipe), `stats_query`, `field_names`,
 `field_values` (with `field=audit.kind`), `streams`. Parameters (`step`, `start`, `end`, `limit`,
-`field`, `offset`) follow the query as `name=value`. `audit-query now` prints the time (UTC).
+`field`, `offset`) follow the query as `name=value`. `/usr/local/bin/audit-query now` prints
+the time (UTC). Always write the full path: only it is allowed.
 
 Do counting, grouping, sorting and trimming in LogsQL (`| stats by (...) count() n | sort by (n
 desc)`, `| fields _time, audit.kind, audit.agent, _msg`, `| limit 100`): the store does it over

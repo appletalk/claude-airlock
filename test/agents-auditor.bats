@@ -161,6 +161,10 @@ report_file() { find "$T/reports" -name '*.md' | head -1; }
     printf '#!/bin/bash\necho "{\\"error\\":1}"; exit 22\n' > "$T/qb/curl"
     PATH="$T/qb:$PATH" run "$q" audit.internal query 'x'
     [ "$status" -eq 22 ]
+    # an answer past the cap: cut, said so, not a failure
+    printf '#!/bin/bash\nhead -c 4500000 /dev/zero | tr "\\0" x; exit 23\n' > "$T/qb/curl"
+    PATH="$T/qb:$PATH" run "$q" audit.internal query 'x'
+    [ "$status" -eq 0 ] && [[ "$output" == *"passed 4 MB and was cut"* ]]
     # a refused parameter isn't echoed back
     PATH="$T/qb:$PATH" run "$q" audit.internal query x $'step=1\nurl = "file:///x"'
     [ "$status" -eq 2 ]; [[ "$output" != *file:///x* ]]
@@ -191,7 +195,10 @@ report_file() { find "$T/reports" -name '*.md' | head -1; }
 
     [[ "$(sed -n '/^-p$/{n;p;}' "$a")" == "Review the last 7 days in the audit store (from "* ]]
     # the instructions with the site's names and the store's host from the manifest
-    grep -qF "audit-query audit.internal query '_time:7d" "$a"
+    grep -qF "/usr/local/bin/audit-query audit.internal query '_time:7d" "$a"
+    # every command the prompt shows starts with what the settings allow (rules match the text)
+    allowed="$(jq -r '.permissions.allow[0]' "$REPO/agents/share/managed-settings-auditor.json" | sed 's/^Bash(//; s/:[*])$//')"
+    ! grep -E '(^|[ `])audit-query ' "$REPO/agents/box/auditor-prompt.md" | grep -vF "$allowed" | grep -q . || { echo "a bare audit-query in the prompt"; return 1; }
     grep -qF "The agents (agent, agent-web, agent-guard, $ME)" "$a"
     ! grep -qE '\{(auditor|agents|operator|command|store)\}' "$a" || false
     [[ "$output" == *"nothing needs you."* ]]
