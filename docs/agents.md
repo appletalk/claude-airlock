@@ -483,13 +483,15 @@ machine (nothing leaves it):
   `claude-agent update`, and `claude-agent audit login` once (`/login` in its box).
   - `claude-agent audit` reviews the last 7 days (`--days <n>`, up to 90); `claude-agent audit
     "<question>"` answers one question (quoted: a single word is taken for a mistyped command).
-    Each run is a fresh one-shot Claude in a box, 60 turns and 20 minutes at most, whose Bash runs
-    one command: `audit-query` (the toolkit's, mounted read-only from
-    `/usr/local/share/airlock-agents/auditor-bin`), which sends one LogsQL query to the store as a
-    GET and prints the answer. Its managed settings allow that alone and alone decide its
-    permissions; no Write, Edit or web tools. No text tool on purpose: curl, jq, grep, head and
-    the rest can each name a file, and the box's login is a file. Before each run everything a
-    run could have written is removed all the same: the workspace, the box's `~/.claude` in the launcher's state (settings, transcripts,
+    Each run is a fresh one-shot Claude in a box, 60 turns and 20 minutes at most, whose Bash is
+    allowed one command: `audit-query` (in the image, `/usr/local/bin/audit-query`), which sends
+    one LogsQL query to the store as a GET and prints the answer. Its managed settings allow that
+    alone and alone decide its permissions; no Write, Edit or web tools. No text tool is allowed
+    by a rule on purpose: a rule for curl, jq, grep or date lets them name any file, the box's
+    login included. Claude Code still runs its own read-only commands (cat, ls, grep and the like)
+    without a rule, but only on paths inside the working directory: so the workspace is emptied
+    before each run and lies outside `~/.claude`, and that is what keeps the login out of reach.
+    Before each run everything a run could have written is removed: the workspace, the box's `~/.claude` in the launcher's state (settings, transcripts,
     earlier reports) except the login, `claude.json` except the account fields, the history, the
     launcher's scratch dir and artifact stores for the workspace (the auditor's config keeps no
     artifact dirs). A run doesn't start while a box of the auditor's still runs (an earlier one,

@@ -1,0 +1,44 @@
+#!/bin/bash
+# audit-query: the auditor agent's only command (docs/agents.md, Audit). It sends one LogsQL
+# query to the audit store through the proxy and prints the answer, so the auditor's model is
+# allowed no command that can name a file (curl, jq, grep, date -f and the rest could each read
+# the box's login if allowed by a rule). In every image; only the auditor's settings allow it.
+#
+#   audit-query <store> <endpoint> '<LogsQL>' [<param>=<value>...]
+#   audit-query now                       the time, UTC
+#
+# <store>: the store's host (the auditor's prompt names it); the proxy reaches nothing else.
+# <endpoint>: query, hits, stats_query, stats_query_range, field_names, field_values, streams.
+# <param>: step, start, end, limit, field, offset. Output: at most 500 lines, each cut at 4000
+# characters, from at most 4 MB of answer (a note says when lines were left out). Exit status:
+# 0, 2 for a refused argument, curl's for a failure (an HTTP error status included).
+set -u
+export LC_ALL=C
+die() { echo "audit-query: $*" >&2; exit 2; }
+if [ "${1:-}" = now ] && [ $# = 1 ]; then date -u +%Y-%m-%dT%H:%M:%SZ; exit 0; fi
+[ $# -ge 3 ] || die "usage: audit-query <store> <endpoint> '<LogsQL>' [param=value...] | audit-query now"
+host=$1 ep=$2 q=$3; shift 3
+[[ "$host" =~ ^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$ ]] || die "bad store host"
+case "$ep" in
+  query|hits|stats_query|stats_query_range|field_names|field_values|streams) ;;
+  *) die "endpoint: query, hits, stats_query, stats_query_range, field_names, field_values or streams" ;;
+esac
+[ -n "$q" ] && [ "${#q}" -le 8000 ] || die "a query of 1 to 8000 characters"
+args=(--data-urlencode "query=$q")
+for p in "$@"; do
+  # The refused argument isn't echoed: what this prints must not be text the caller chose.
+  [[ "$p" =~ ^(step|start|end|limit|field|offset)=[A-Za-z0-9:._+-]{1,64}$ ]] || die "bad parameter (step, start, end, limit, field or offset, =value of letters, digits and :._+-)"
+  args+=(--data-urlencode "$p")
+done
+# -q first: no ~/.curlrc or $XDG_CONFIG_HOME/curlrc (a planted one could point curl at a file).
+# Plain HTTP to the store only, no redirect followed. -G: the query goes in the URL, where the
+# proxy logs it (the operator's report lists it).
+tmp="$(mktemp)" || die "no temporary file"
+trap 'rm -f "$tmp"' EXIT
+curl -q -sS --fail-with-body --proto =http --max-redirs 0 --max-time 60 \
+  -G "http://$host/select/logsql/$ep" "${args[@]}" 2>&1 | head -c 4000000 > "$tmp"
+rc=${PIPESTATUS[0]}
+n=$(wc -l < "$tmp")
+head -n 500 "$tmp" | cut -c1-4000
+[ "$n" -le 500 ] || echo "audit-query: $n lines, the first 500 shown: narrow the query or end it with | limit"
+exit "$rc"

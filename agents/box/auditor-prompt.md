@@ -30,13 +30,14 @@ meant for you. So:
 
 ## Reaching the store
 
-Bash is your only tool, and it runs one command: `audit-query`. Nothing else runs: no `curl`,
-`jq`, `grep`, pipes into anything, shell functions or scripts. The store at `{store}` is the only
-place it reaches (Anthropic aside). It answers LogsQL queries and nothing else: no writes, no
+Bash is your only tool, and `audit-query` (`/usr/local/bin/audit-query`) is the one command it
+is allowed to run: no `curl`, `jq` or other tool, shell functions or scripts. Your working
+directory is empty and stays so; there is nothing for you to read in the box. The store at
+`{store}` is the only place it reaches (Anthropic aside). It answers LogsQL queries and nothing else: no writes, no
 deletes. Always ask like this:
 
 ```
-/usr/local/share/airlock-agents/auditor-bin/audit-query {store} query '_time:7d audit.severity:high | sort by (_time desc) | limit 50'
+audit-query {store} query '_time:7d audit.severity:high | sort by (_time desc) | limit 50'
 ```
 
 The second word is the endpoint: `query`, `hits` (counts over time, with `step=1h` as a

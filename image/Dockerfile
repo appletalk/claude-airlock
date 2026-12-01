@@ -92,6 +92,9 @@ RUN mkdir -p /etc/airlock
 COPY firewall.conf /etc/airlock/firewall.conf
 COPY init-firewall.sh /usr/local/bin/init-firewall.sh
 COPY entrypoint.sh /usr/local/bin/airlock-entrypoint
+# The auditor agent's only command (docs/agents.md, Audit): any box has it, only the auditor's
+# managed settings allow it.
+COPY audit-query /usr/local/bin/audit-query
 # This entrypoint can run a box with no network through a host proxy socket (`airlock
 # egress proxy`); the launcher refuses that posture on images without this label.
 LABEL org.claude-airlock.egress-proxy="1"
@@ -105,7 +108,7 @@ LABEL org.claude-airlock.init="dumb-init"
 # .claude/) can turn these back on. Root-owned and read-only, like the egress policy.
 COPY managed-settings.json /etc/claude-code/managed-settings.json
 RUN chmod 0444 /etc/airlock/firewall.conf /etc/claude-code/managed-settings.json \
-    && chmod 0555 /usr/local/bin/init-firewall.sh /usr/local/bin/airlock-entrypoint
+    && chmod 0555 /usr/local/bin/init-firewall.sh /usr/local/bin/airlock-entrypoint /usr/local/bin/audit-query
 
 # No setuid or setgid file in the box. None is needed at runtime: the entrypoint drops to dev with
 # gosu (not setuid), and su, mount, passwd and the rest only matter to a box that could gain

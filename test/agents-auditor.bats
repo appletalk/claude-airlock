@@ -103,7 +103,6 @@ report_file() { find "$T/reports" -name '*.md' | head -1; }
     grep -qx 'AIRLOCK_EGRESS_PROXY=/run/airlock-envoy/claude-audit/claude-audit-store.sock' <<< "$output"
     grep -qx 'AIRLOCK_MANAGED_SETTINGS=/usr/local/share/airlock-agents/managed-settings-auditor.json' <<< "$output"
     grep -qx 'AIRLOCK_SHARE_MEMORY=off' <<< "$output"
-    grep -qx 'AIRLOCK_EXTRA_MOUNTS=/usr/local/share/airlock-agents/auditor-bin:ro' <<< "$output"
     PATH="$T/sbin:$PATH" run "$A" --render "$T/r" "$T/site"
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     grep -qE '^d /srv/claude-audit +0755 root root -$' "$T/r/etc/tmpfiles.d/airlock-agents-reports.conf"
@@ -135,11 +134,11 @@ report_file() { find "$T/reports" -name '*.md' | head -1; }
     jq -e '.disableRemoteControl == true and .crossSessionInbound == "refuse" and .allowManagedHooksOnly == true and .allowManagedPermissionRulesOnly == true' "$s" >/dev/null
     # one command, which takes no file: every text tool (curl, jq, grep, head, date -f...) can read
     # the box's login
-    [ "$(jq -r '.permissions.allow | join(",")' "$s")" = "Bash(/usr/local/share/airlock-agents/auditor-bin/audit-query:*)" ]
+    [ "$(jq -r '.permissions.allow | join(",")' "$s")" = "Bash(/usr/local/bin/audit-query:*)" ]
 }
 
 @test "audit-query: one GET to the store's query endpoints, nothing that names a file" {
-    q="$REPO/agents/auditor-bin/audit-query"
+    q="$REPO/image/audit-query"
     mkdir -p "$T/qb"
     printf '#!/bin/bash\nprintf "%%s\\n" "$@" > "%s"\necho "{\\"_msg\\":\\"x\\"}"\n' "$T/qb.args" > "$T/qb/curl"
     chmod +x "$T/qb/curl"
@@ -147,6 +146,10 @@ report_file() { find "$T/reports" -name '*.md' | head -1; }
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [ "$output" = '{"_msg":"x"}' ]
     grep -qx -- -G "$T/qb.args"; grep -qx 'http://audit.internal/select/logsql/query' "$T/qb.args"
+    # no curl config file read (-q must come first), plain HTTP only, no redirect, an HTTP error fails
+    [ "$(head -1 "$T/qb.args")" = -q ]
+    grep -qx -- '--proto' "$T/qb.args"; grep -qx '=http' "$T/qb.args"; grep -qx -- '--fail-with-body' "$T/qb.args"
+    grep -qx -- '--max-redirs' "$T/qb.args"
     grep -qx 'query=_time:1h | limit 5' "$T/qb.args"; grep -qx 'step=1h' "$T/qb.args"
     for bad in "audit.internal/x query q" "a@b query q" "audit.internal insert q" "audit.internal ../insert q" \
                "audit.internal query q file=@/home/dev/.claude/.credentials.json" "audit.internal query q step=@x" \
@@ -155,6 +158,15 @@ report_file() { find "$T/reports" -name '*.md' | head -1; }
         PATH="$T/qb:$PATH" run "$q" $bad
         [ "$status" -eq 2 ] || { echo "accepted: $bad"; return 1; }
     done
+    printf '#!/bin/bash\necho "{\\"error\\":1}"; exit 22\n' > "$T/qb/curl"
+    PATH="$T/qb:$PATH" run "$q" audit.internal query 'x'
+    [ "$status" -eq 22 ]
+    # a refused parameter isn't echoed back
+    PATH="$T/qb:$PATH" run "$q" audit.internal query x $'step=1\nurl = "file:///x"'
+    [ "$status" -eq 2 ]; [[ "$output" != *file:///x* ]]
+    # the image ships it, executable, and nothing else mounts it
+    grep -qx 'COPY audit-query /usr/local/bin/audit-query' "$REPO/image/Dockerfile"
+    grep -q 'chmod 0555 .*/usr/local/bin/audit-query' "$REPO/image/Dockerfile"
     run "$q" now
     [[ "$output" =~ ^20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]]
 }
