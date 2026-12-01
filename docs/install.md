@@ -157,6 +157,8 @@ What holds against the box is Claude Code's managed settings,
 - keep the auto-updater and claude.ai connectors off;
 - deny artifacts and cloud triggers (`Artifact*`, `RemoteTrigger`): account-level state any
   session on the account can read or start;
+- deny Claude's file tools on the login file (`~/.claude/.credentials.json`). Claude Code
+  reads it itself; a shell command in the box still can, so this guards the tools only;
 - skip registering the official plugin marketplace on first launch
   (`CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL`). It downloads from
   `downloads.claude.ai`, falling back to a git clone from GitHub. Under the default egress

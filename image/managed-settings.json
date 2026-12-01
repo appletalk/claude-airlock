@@ -12,7 +12,9 @@
       "ArtifactComments",
       "ArtifactData",
       "ArtifactCheck",
-      "RemoteTrigger"
+      "RemoteTrigger",
+      "Read(~/.claude/.credentials.json)",
+      "Edit(~/.claude/.credentials.json)"
     ]
   },
   "statusLine": {

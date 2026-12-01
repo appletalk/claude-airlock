@@ -279,9 +279,11 @@ _box_settings() { cat "$(state_dir "$1")/dot-claude/settings.json" 2>/dev/null; 
 # human's approval, even in auto or bypass mode (a true from any scope holds; subagents and
 # sessions on the same machine are not affected).
 # Artifacts and cloud triggers are account-level state: any session on the account can read an
-# artifact or start a trigger, so no box gets the tools.
-@test "the image's managed settings deny artifacts and cloud triggers" {
-  [ "$(jq -r '.permissions.deny | sort | join(" ")' "$BATS_TEST_DIRNAME/../image/managed-settings.json")" = "Artifact ArtifactCheck ArtifactComments ArtifactData RemoteTrigger" ]
+# artifact or start a trigger, so no box gets the tools. The login file is Claude Code's own (it
+# reads it in its code, not through a tool): Claude's file tools never need it. Bash still can,
+# so this is a guard for the tools, not a boundary.
+@test "the image's managed settings deny artifacts, cloud triggers and the file tools on the login" {
+  [ "$(jq -r '.permissions.deny | sort | join(" ")' "$BATS_TEST_DIRNAME/../image/managed-settings.json")" = "Artifact ArtifactCheck ArtifactComments ArtifactData Edit(~/.claude/.credentials.json) Read(~/.claude/.credentials.json) RemoteTrigger" ]
 }
 
 @test "the image's managed settings make a message to another machine's session wait for approval" {
