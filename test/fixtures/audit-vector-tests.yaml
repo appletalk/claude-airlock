@@ -124,6 +124,9 @@ tests:
   - name: "redact: Anthropic session ids in intercepted paths are masked, in every field, audit.redacted not set"
     inputs: [{insert_at: redact, type: log, log_fields: {envoy.path: "/v1/code/sessions/cse_01AbCdEfGhIjKlMnOpQrStUv/worker/events/delivery", raw: "{\"path\":\"/v1/sessions/session_01AbCdEfGhIjKlMnOpQrStUv/unarchive\"}", message: "agent POST api.anthropic.com/v1/code/sessions/cse_01AbCdEfGhIjKlMnOpQrStUv/worker 200"}}]
     outputs: [{extract_from: redact, conditions: [{type: vrl, source: 'assert_eq!(.envoy.path, "/v1/code/sessions/cse_MASKED/worker/events/delivery"); assert!(contains(string!(.raw), "/v1/sessions/session_MASKED/unarchive")); assert!(!contains(string!(.message), "01AbCd")); assert!(!exists(.audit.redacted))'}]}]
+  - name: "redact: session ids by position and of any shape are masked"
+    inputs: [{insert_at: redact, type: log, log_fields: {message: "a /v1/code/sessions/cse_01Ab-Cd_EfGhIjKlMnOp-QrStUv/worker b /v1/sessions/0123456789abcdef/archive c CSE_01AbCdEfGhIjKlMnOpQrStUv"}}]
+    outputs: [{extract_from: redact, conditions: [{type: vrl, source: 'assert!(!contains(string!(.message), "QrStUv")); assert!(!contains(string!(.message), "0123456789abcdef")); assert!(contains(string!(.message), "/v1/code/sessions/cse_MASKED/worker")); assert!(contains(string!(.message), "/v1/sessions/MASKED/archive"))'}]}]
   - name: "redact: short or ordinary words after cse_ or session_ are left alone"
     inputs: [{insert_at: redact, type: log, log_fields: {message: "session_id cse_abc /v1/messages/count_tokens"}}]
     outputs: [{extract_from: redact, conditions: [{type: vrl, source: 'assert_eq!(.message, "session_id cse_abc /v1/messages/count_tokens")'}]}]

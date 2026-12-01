@@ -1037,7 +1037,8 @@ render_audit_redact() {
       . = map_values(., recursive: true) -> |v| {
         if is_string(v) {
           s = string!(v)
-          s = replace(s, r'\b(cse|session)_[A-Za-z0-9]{16,}\b', "${1}_MASKED")
+          s = replace(s, r'(?i)\b(cse|session)_[A-Za-z0-9_-]{16,}', "${1}_MASKED")
+          s = replace(s, r'(/v1/(?:code/)?sessions/)([a-z]+_)?[^/?\s"]+', "${1}${2}MASKED")
           if strlen(s) > 8192 { s = truncate(s, 8192) + "...[cut at 8192 characters]" }
           s
         } else { v }

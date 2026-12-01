@@ -1345,7 +1345,7 @@ else:
             # Its own model traffic, inside an intercepted tunnel: counted by endpoint and status,
             # not listed (its bodies are prompts, not queries; the store has each line). The host
             # is the box's Host header: only Anthropic's two count here; any other is listed below.
-            p = printable(r.get("envoy.authority", "?") + r.get("envoy.path", "").partition("?")[0]
+            p = printable((r.get("envoy.authority") or "?") + (r.get("envoy.path") or "").partition("?")[0]
                           + " " + (r.get("envoy.status") or "?"))
             icept[p] = icept.get(p, 0) + 1
             icept_refused += bool(r.get("envoy.refused"))
@@ -1369,7 +1369,7 @@ else:
     for r in reqs:
         t = r.get("_time", "")
         m = re.match(r"\d{4}-\d\d-\d\dT(\d\d:\d\d:\d\d)", t)
-        path, _, qs = r.get("envoy.path", "").partition("?")
+        path, _, qs = (r.get("envoy.path") or "").partition("?")
         L.append(f"    {m.group(1) if m else '?'}  {printable(r.get('envoy.status', '?'))}  "
                  f"{printable(r.get('envoy.method', '?'))} {printable(r.get('envoy.authority', '?'))}{printable(path)}"
                  + (f"  [{printable(r.get('envoy.route'))}]" if r.get("envoy.route", "").startswith("deny-") else ""))
