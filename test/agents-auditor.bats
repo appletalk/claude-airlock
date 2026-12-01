@@ -103,6 +103,7 @@ report_file() { find "$T/reports" -name '*.md' | head -1; }
     grep -qx 'AIRLOCK_EGRESS_PROXY=/run/airlock-envoy/claude-audit/claude-audit-store.sock' <<< "$output"
     grep -qx 'AIRLOCK_MANAGED_SETTINGS=/usr/local/share/airlock-agents/managed-settings-auditor.json' <<< "$output"
     grep -qx 'AIRLOCK_SHARE_MEMORY=off' <<< "$output"
+    grep -qx 'AIRLOCK_EXTRA_MOUNTS=/usr/local/share/airlock-agents/auditor-bin:ro' <<< "$output"
     PATH="$T/sbin:$PATH" run "$A" --render "$T/r" "$T/site"
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     grep -qE '^d /srv/claude-audit +0755 root root -$' "$T/r/etc/tmpfiles.d/airlock-agents-reports.conf"
@@ -125,20 +126,42 @@ report_file() { find "$T/reports" -name '*.md' | head -1; }
     [ "$status" -ne 0 ]; [[ "$output" == *"/srv/aud is the auditor's"* ]]
 }
 
-@test "the auditor's managed settings: no messages, agents, web tools or file writes; Bash stays (curl to the store)" {
+@test "the auditor's managed settings: no messages, agents, web tools or file writes; Bash for audit-query alone" {
     s="$REPO/agents/share/managed-settings-auditor.json"
     for d in SendMessage ListAgents Agent WebFetch WebSearch Write Edit NotebookEdit RemoteTrigger CronCreate; do
         jq -e --arg d "$d" '.permissions.deny | index($d)' "$s" >/dev/null || { echo "no deny for $d"; return 1; }
     done
     jq -e '.permissions.deny | index("Bash") | not' "$s" >/dev/null
     jq -e '.disableRemoteControl == true and .crossSessionInbound == "refuse" and .allowManagedHooksOnly == true and .allowManagedPermissionRulesOnly == true' "$s" >/dev/null
-    # no tool that writes files beyond curl (sort -o, uniq OUT)
-    ! jq -e '.permissions.allow | map(select(test("^Bash[(](sort|uniq|tee|sed|awk|python|bash|sh|dd|cp|mv)[:)]"))) | length > 0' "$s" >/dev/null || false
+    # one command, which takes no file: every text tool (curl, jq, grep, head, date -f...) can read
+    # the box's login
+    [ "$(jq -r '.permissions.allow | join(",")' "$s")" = "Bash(/usr/local/share/airlock-agents/auditor-bin/audit-query:*)" ]
+}
+
+@test "audit-query: one GET to the store's query endpoints, nothing that names a file" {
+    q="$REPO/agents/auditor-bin/audit-query"
+    mkdir -p "$T/qb"
+    printf '#!/bin/bash\nprintf "%%s\\n" "$@" > "%s"\necho "{\\"_msg\\":\\"x\\"}"\n' "$T/qb.args" > "$T/qb/curl"
+    chmod +x "$T/qb/curl"
+    PATH="$T/qb:$PATH" run "$q" audit.internal query '_time:1h | limit 5' step=1h
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ "$output" = '{"_msg":"x"}' ]
+    grep -qx -- -G "$T/qb.args"; grep -qx 'http://audit.internal/select/logsql/query' "$T/qb.args"
+    grep -qx 'query=_time:1h | limit 5' "$T/qb.args"; grep -qx 'step=1h' "$T/qb.args"
+    for bad in "audit.internal/x query q" "a@b query q" "audit.internal insert q" "audit.internal ../insert q" \
+               "audit.internal query q file=@/home/dev/.claude/.credentials.json" "audit.internal query q step=@x" \
+               "audit.internal query q -K/x" "audit.internal query" ; do
+        # shellcheck disable=SC2086  # the words are the arguments
+        PATH="$T/qb:$PATH" run "$q" $bad
+        [ "$status" -eq 2 ] || { echo "accepted: $bad"; return 1; }
+    done
+    run "$q" now
+    [[ "$output" =~ ^20[0-9]{2}-[0-9]{2}-[0-9]{2}T[0-9:]{8}Z$ ]]
 }
 
 # ---- audit-run -----------------------------------------------------------------------------------
 
-@test "audit-run: a fresh one-shot run: empty workspace and memory, Bash for curl and text tools only, capped" {
+@test "audit-run: a fresh one-shot run: empty workspace and memory, Bash for audit-query only, capped" {
     mkdir -p "$T/home/audit/.claude" "$T/home/.config/claude-airlock/state/$(printf '%s' "$T/home/audit" | sed 's#[^a-zA-Z0-9]#-#g; s#^-*##')/box-memory"
     echo planted > "$T/home/audit/CLAUDE.md"
     run "$REPO/agents/lib/audit-run" review 7
@@ -153,10 +176,10 @@ report_file() { find "$T/reports" -name '*.md' | head -1; }
     # the managed settings' allow list alone decides (allowManagedPermissionRulesOnly): none passed here,
     # or Claude says it ignores it, into the report
     ! grep -qx -- --allowedTools "$a" || false
-    [ "$(jq -r '.permissions.allow | join(",")' "$REPO/agents/share/managed-settings-auditor.json")" = "Bash(curl:*),Bash(jq:*),Bash(head:*),Bash(tail:*),Bash(wc:*),Bash(cut:*),Bash(grep:*),Bash(date:*)" ]
+
     [[ "$(sed -n '/^-p$/{n;p;}' "$a")" == "Review the last 7 days in the audit store (from "* ]]
     # the instructions with the site's names and the store's host from the manifest
-    grep -qF "curl -sS -G 'http://audit.internal/select/logsql/query'" "$a"
+    grep -qF "audit-query audit.internal query '_time:7d" "$a"
     grep -qF "The agents (agent, agent-web, agent-guard, $ME)" "$a"
     ! grep -qE '\{(auditor|agents|operator|command|store)\}' "$a" || false
     [[ "$output" == *"nothing needs you."* ]]

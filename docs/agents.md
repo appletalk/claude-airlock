@@ -483,11 +483,13 @@ machine (nothing leaves it):
   `claude-agent update`, and `claude-agent audit login` once (`/login` in its box).
   - `claude-agent audit` reviews the last 7 days (`--days <n>`, up to 90); `claude-agent audit
     "<question>"` answers one question (quoted: a single word is taken for a mistyped command).
-    Each run is a fresh one-shot Claude in a box, 60 turns and 20 minutes at most, with Bash for
-    curl to the store and a few text tools (jq, grep, head, tail, wc, cut, date), allowed in its
-    managed settings, which alone decide its permissions; no Write, Edit or web tools. curl can still
-    write files in the box (`-o`), so before each run everything a run could have written is
-    removed: the workspace, the box's `~/.claude` in the launcher's state (settings, transcripts,
+    Each run is a fresh one-shot Claude in a box, 60 turns and 20 minutes at most, whose Bash runs
+    one command: `audit-query` (the toolkit's, mounted read-only from
+    `/usr/local/share/airlock-agents/auditor-bin`), which sends one LogsQL query to the store as a
+    GET and prints the answer. Its managed settings allow that alone and alone decide its
+    permissions; no Write, Edit or web tools. No text tool on purpose: curl, jq, grep, head and
+    the rest can each name a file, and the box's login is a file. Before each run everything a
+    run could have written is removed all the same: the workspace, the box's `~/.claude` in the launcher's state (settings, transcripts,
     earlier reports) except the login, `claude.json` except the account fields, the history, the
     launcher's scratch dir and artifact stores for the workspace (the auditor's config keeps no
     artifact dirs). A run doesn't start while a box of the auditor's still runs (an earlier one,

@@ -18,14 +18,7 @@
       "Read(~/.claude/**)"
     ],
     "allow": [
-      "Bash(curl:*)",
-      "Bash(jq:*)",
-      "Bash(head:*)",
-      "Bash(tail:*)",
-      "Bash(wc:*)",
-      "Bash(cut:*)",
-      "Bash(grep:*)",
-      "Bash(date:*)"
+      "Bash(/usr/local/share/airlock-agents/auditor-bin/audit-query:*)"
     ]
   },
   "crossSessionInbound": "refuse",

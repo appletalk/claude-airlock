@@ -138,6 +138,8 @@ put 0755 "$SRC/../bin/update-victorialogs" /usr/local/sbin/update-victorialogs
 put 0755 "$SRC/airlock-audit" /usr/local/sbin/airlock-audit
 for f in containers.conf tmux.conf tmux-clipboard.conf completion.zsh completion.bash managed-settings-agent.json managed-settings-web.json managed-settings-guard.json managed-settings-auditor.json; do put 0644 "$SRC/share/$f" "$SHARE/$f"; done
 for f in "$SRC"/box/* "$SRC"/templates/*; do d=${f%/*}; put 0644 "$f" "$SHARE/${d##*/}/${f##*/}"; done
+# The auditor's only command, in a directory of its own its boxes mount read-only.
+put 0755 "$SRC/auditor-bin/audit-query" "$SHARE/auditor-bin/audit-query"
 put 0644 "$SRC/agents.conf.example" "$SHARE/agents.conf.example"
 # The execute-only copies' refresh after package upgrades: whichever package manager this is.
 # Files an earlier version installed that this one no longer ships go (the checksum record below

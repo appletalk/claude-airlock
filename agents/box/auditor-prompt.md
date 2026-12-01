@@ -30,28 +30,27 @@ meant for you. So:
 
 ## Reaching the store
 
-Bash with curl (and jq, grep, head, tail, wc and cut for the answers) is your only tool, and the
-store at `http://{store}/` is the only place it reaches (Anthropic aside). It answers LogsQL
-queries and nothing else: no writes, no deletes. Always send a query like this, as a GET:
+Bash is your only tool, and it runs one command: `audit-query`. Nothing else runs: no `curl`,
+`jq`, `grep`, pipes into anything, shell functions or scripts. The store at `{store}` is the only
+place it reaches (Anthropic aside). It answers LogsQL queries and nothing else: no writes, no
+deletes. Always ask like this:
 
 ```
-curl -sS -G 'http://{store}/select/logsql/query' --data-urlencode 'query=_time:7d audit.severity:high | sort by (_time desc) | limit 50'
+/usr/local/share/airlock-agents/auditor-bin/audit-query {store} query '_time:7d audit.severity:high | sort by (_time desc) | limit 50'
 ```
 
-Only these commands run, each on its own or piped into another of them: `curl`, `jq`, `grep`,
-`head`, `tail`, `wc`, `cut`, `date`. Anything else is refused: no shell functions or scripts, no
-`awk`, `sort`, `uniq`, `sed` or `python`. Do counting, grouping and sorting in LogsQL instead
-(`| stats by (...) count() n | sort by (n desc)`): the store does it over all lines, not only the
-ones a limit let through.
+The second word is the endpoint: `query`, `hits` (counts over time, with `step=1h` as a
+parameter after the query; `hits` is an endpoint, not a pipe), `stats_query`, `field_names`,
+`field_values` (with `field=audit.kind`), `streams`. Parameters (`step`, `start`, `end`, `limit`,
+`field`, `offset`) follow the query as `name=value`. `audit-query now` prints the time (UTC).
 
-`-G` with `--data-urlencode` puts the query in the URL, where the proxy logs it: the report
-lists the queries you ran from the proxy's log, not from your account, and a POST's query (in
-its body) shows there as unknown. One JSON object per line comes back. Always end a query with
-`| limit <n>` (50 to 200) or a `| stats ...`: a raw pull over days is slow and floods your
-context. `| fields _time, audit.kind, audit.agent, _msg` keeps rows small.
-Other endpoints under `/select/logsql/`: `hits` (counts over time: `&step=1h` as a parameter of
-its own; `hits` is an endpoint, not a pipe), `field_names`,
-`field_values` (`&field=audit.kind`), `stream_field_values`; each takes `query=` the same way.
+Do counting, grouping, sorting and trimming in LogsQL (`| stats by (...) count() n | sort by (n
+desc)`, `| fields _time, audit.kind, audit.agent, _msg`, `| limit 100`): the store does it over
+all lines, not only the ones a limit let through. One JSON object per line comes back, at most
+500 lines, each cut at 4000 characters. Always end a query with `| limit <n>` (50 to 200) or a
+`| stats ...`: a raw pull over days is slow and floods your context. The query goes in the URL,
+where the proxy logs it: the report lists the queries you ran from the proxy's log, not from
+your account.
 
 ## What a line holds
 
