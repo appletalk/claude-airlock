@@ -121,6 +121,12 @@ tests:
   - name: redact query token values in any case, the name kept, in nested fields too
     inputs: [{insert_at: redact, type: log, log_fields: {envoy.path: "/api/v1/repos/a/b?a=1&TOKEN=canary-123&access_token=xyz&page=2"}}]
     outputs: [{extract_from: redact, conditions: [{type: vrl, source: 'assert_eq!(.envoy.path, "/api/v1/repos/a/b?a=1&TOKEN=REDACTED&access_token=REDACTED&page=2")'}]}]
+  - name: "redact: Anthropic session ids in intercepted paths are masked, in every field, audit.redacted not set"
+    inputs: [{insert_at: redact, type: log, log_fields: {envoy.path: "/v1/code/sessions/cse_01AbCdEfGhIjKlMnOpQrStUv/worker/events/delivery", raw: "{\"path\":\"/v1/sessions/session_01AbCdEfGhIjKlMnOpQrStUv/unarchive\"}", message: "agent POST api.anthropic.com/v1/code/sessions/cse_01AbCdEfGhIjKlMnOpQrStUv/worker 200"}}]
+    outputs: [{extract_from: redact, conditions: [{type: vrl, source: 'assert_eq!(.envoy.path, "/v1/code/sessions/cse_*/worker/events/delivery"); assert!(contains(string!(.raw), "/v1/sessions/session_*/unarchive")); assert!(!contains(string!(.message), "01AbCd")); assert!(!exists(.audit.redacted))'}]}]
+  - name: "redact: short or ordinary words after cse_ or session_ are left alone"
+    inputs: [{insert_at: redact, type: log, log_fields: {message: "session_id cse_abc /v1/messages/count_tokens"}}]
+    outputs: [{extract_from: redact, conditions: [{type: vrl, source: 'assert_eq!(.message, "session_id cse_abc /v1/messages/count_tokens")'}]}]
   - name: "redact: the launcher's gh placeholder on a box's podman command line is kept, audit.redacted not set"
     inputs: [{insert_at: redact, type: log, log_fields: {_CMDLINE: "podman run -e GH_TELEMETRY=0 -e GH_TOKEN=airlock-proxy-adds-the-credential -e AIRLOCK_HOST_USER=agent --name airlock-agent.main claude-airlock:dev claude", message: "container create 4fcf66101d5905ea1f938a28bdb3c453dbb73b5e006976c5a23c32746b12c3ab (image=localhost/claude-airlock:dev, name=airlock-agent.main)"}}]
     outputs: [{extract_from: redact, conditions: [{type: vrl, source: 'assert!(contains(string!(._CMDLINE), "-e GH_TOKEN=airlock-proxy-adds-the-credential -e")); assert!(!exists(.audit.redacted)); assert!(contains(string!(.message), "4fcf66101d5905ea1f938a28bdb3c453dbb73b5e006976c5a23c32746b12c3ab"))'}]}]

@@ -1031,9 +1031,13 @@ render_audit_redact() {
       }
       # Flagged, not only hidden: a line something was redacted from (a box sent a credential).
       if . != before { .audit.redacted = true }
+      # Anthropic session ids (an intercepted Remote Control path names its session, cse_... or
+      # session_...) are masked, not flagged: no credential, but whoever reads the store has no
+      # use for them, and with a login they would address that session.
       . = map_values(., recursive: true) -> |v| {
         if is_string(v) {
           s = string!(v)
+          s = replace(s, r'\b(cse|session)_[A-Za-z0-9]{16,}\b', "${1}_*")
           if strlen(s) > 8192 { s = truncate(s, 8192) + "...[cut at 8192 characters]" }
           s
         } else { v }
