@@ -6,6 +6,15 @@
     "ENABLE_CLAUDEAI_MCP_SERVERS": "false",
     "CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL": "1"
   },
+  "permissions": {
+    "deny": [
+      "Artifact",
+      "ArtifactComments",
+      "ArtifactData",
+      "ArtifactCheck",
+      "RemoteTrigger"
+    ]
+  },
   "statusLine": {
     "type": "command",
     "command": "exec /usr/bin/env -i PATH=/usr/bin:/bin HOME=/home/dev \"AIRLOCK_HOST_USER=$AIRLOCK_HOST_USER\" /bin/bash --noprofile --norc /etc/airlock/statusline.sh"

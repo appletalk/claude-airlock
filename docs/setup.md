@@ -36,7 +36,7 @@ outside every boundary. Lock it down once, as root:
 sudo install -D -m 0644 config/host-managed-settings.json /etc/claude-code/managed-settings.json
 ```
 
-If that file already exists, merge these keys into it instead. They do four things:
+If that file already exists, merge these keys into it instead. They do five things:
 
 - **No Remote Control on the host** (`disableRemoteControl`). Claude's cross-session messaging
   runs over Remote Control and links every session on your account, so without this a session in
@@ -46,8 +46,10 @@ If that file already exists, merge these keys into it instead. They do four thin
   come back on, the host's Claude still asks you before it messages a session elsewhere.
 - **No artifacts or cloud triggers** (the `deny` list): they are account-level state any session
   on the account can read or start.
+- **No claude.ai connectors** (`ENABLE_CLAUDEAI_MCP_SERVERS=false`): the account's connectors
+  stay out of the host session, as they do in every box.
 
-Your boxes and agent sessions can still use Remote Control; only the host session can't.
+Your boxes and most agent sessions can still use Remote Control; the host session can't.
 
 One habit matters as much: **never run an interpreter or build tool on the host with its working
 directory in a checkout a box or an agent user can write** (`python3 -`, `node`, `make`, `npx`,

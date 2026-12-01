@@ -636,7 +636,7 @@ EOF
 render_web_session_unit() {
     cat <<EOF
 # Rendered by airlock-agents-apply: the interactive $WEB session $WEB-session@<name>: a tmux
-# server holding a fresh boxed Claude with Remote Control, in $WEB's user manager only. Started
+# server holding a fresh boxed Claude (no Remote Control), in $WEB's user manager only. Started
 # by \`$COMMAND web [name]\`, never enabled: it doesn't come back at boot. Ends when Claude exits,
 # after an hour idle (the runner), at \`$COMMAND web stop\`, or at this 12 h backstop.
 [Unit]

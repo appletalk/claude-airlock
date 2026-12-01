@@ -278,6 +278,12 @@ _box_settings() { cat "$(state_dir "$1")/dot-claude/settings.json" 2>/dev/null; 
 # And the other way: a message from the box to a session on another machine waits for the
 # human's approval, even in auto or bypass mode (a true from any scope holds; subagents and
 # sessions on the same machine are not affected).
+# Artifacts and cloud triggers are account-level state: any session on the account can read an
+# artifact or start a trigger, so no box gets the tools.
+@test "the image's managed settings deny artifacts and cloud triggers" {
+  [ "$(jq -r '.permissions.deny | sort | join(" ")' "$BATS_TEST_DIRNAME/../image/managed-settings.json")" = "Artifact ArtifactCheck ArtifactComments ArtifactData RemoteTrigger" ]
+}
+
 @test "the image's managed settings make a message to another machine's session wait for approval" {
   [ "$(jq -r '.isolatePeerMachines' "$BATS_TEST_DIRNAME/../image/managed-settings.json")" = true ]
 }

@@ -1427,7 +1427,7 @@ Environment=AIRLOCK_CONFIG=/etc/claude-airlock/agents/$u.conf"
     [ "$status" -eq 1 ]; [[ "$output" == *"would: /usr/local/lib/airlock-agents/bin: execute-only copies"* ]]
 }
 
-@test "each agent's boxes get root's managed settings: no inbound messages, artifacts or cloud triggers; agent and agent-guard no web tools; agent-web and agent-guard no subagents, messages, agent lists, Bash or login files; agent-guard no Remote Control" {
+@test "each agent's boxes get root's managed settings: no inbound messages, artifacts or cloud triggers; agent and agent-guard no web tools; agent-web and agent-guard no subagents, messages, agent lists, Bash, login files or Remote Control" {
     for u in agent agent-web agent-guard; do
         f="$REPO/agents/share/managed-settings-${u#agent-}.json"
         grep -qx "AIRLOCK_MANAGED_SETTINGS=/usr/local/share/airlock-agents/managed-settings-${u#agent-}.json" "$UC/$u.conf"
@@ -1447,7 +1447,7 @@ Environment=AIRLOCK_CONFIG=/etc/claude-airlock/agents/$u.conf"
         guard="Agent Artifact ArtifactCheck ArtifactComments ArtifactData Bash CronCreate Edit(~/.claude/**) ListAgents Read(~/.claude/**) RemoteTrigger SendMessage WebFetch WebSearch"
         case $u in
             agent)       [ "$deny" = "$agent" ] && [ "$rc" = False ] ;;
-            agent-web)   [ "$deny" = "$web" ] && [ "$rc" = False ] ;;
+            agent-web)   [ "$deny" = "$web" ] && [ "$rc" = True ] ;;
             agent-guard) [ "$deny" = "$guard" ] && [ "$rc" = True ] ;;
         esac || { echo "$u: deny='$deny' disableRemoteControl=$rc"; return 1; }
     done
@@ -1871,7 +1871,8 @@ S
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [ ! -e "$HOME/chat/leftover" ] || { echo "workspace not emptied (a stale socket counted?)"; return 1; }
     [ ! -e "$mem/MEMORY.md" ] || { echo "memory kept"; return 1; }
-    grep -qx -- --remote-control "$T/args"; [ "$(sed -n '/^--name$/{n;p;}' "$T/args")" = agent-web ]
+    if grep -qx -- --remote-control "$T/args"; then echo "Remote Control asked for"; return 1; fi
+    [ "$(sed -n '/^--name$/{n;p;}' "$T/args")" = agent-web ]
     grep -qx -- --session-id "$T/args"
     if grep -qx -- '--resume\|--continue' "$T/args"; then echo resumed; return 1; fi
     grep -q "Interactive research session" "$T/args"

@@ -1,10 +1,10 @@
 #!/bin/bash
 # web-session-run: the interactive web research session (docs/agents.md), run by
 # <web>-session@<name>.service in the pane of its tmux server. A fresh box every time: a new
-# conversation (never resumed), Remote Control on, named <web> (<web>.<name> for another), the
-# chat instructions appended to Claude's system prompt. It ends after an hour without activity
-# (its transcript unchanged: a message from the terminal or the app counts; a warning 10
-# minutes before), at `<command> web stop`, or at the unit's 12 h backstop. However it ends, its
+# conversation (never resumed), no Remote Control (its managed settings turn it off; attach to
+# the pane), named <web> (<web>.<name> for another), the chat instructions appended to Claude's
+# system prompt. It ends after an hour without activity (its transcript unchanged: a message
+# from the terminal counts; a warning 10 minutes before), at `<command> web stop`, or at the unit's 12 h backstop. However it ends, its
 # transcript and a stage line go to the log. Anything off (no instructions, a workspace that
 # won't empty) and it doesn't start.
 set -u
@@ -80,7 +80,7 @@ why='exit' hup=0
 trap 'why=${why/exit/stop}; hup=1; trap "" HUP; kill -HUP 0 2>/dev/null' HUP
 trap '' INT
 exec 3<&0
-( trap - HUP INT QUIT; exec env --default-signal=INT,QUIT "$HOME/.local/bin/airlock" --remote-control --name "$label" --session-id "$uuid" \
+( trap - HUP INT QUIT; exec env --default-signal=INT,QUIT "$HOME/.local/bin/airlock" --name "$label" --session-id "$uuid" \
     --append-system-prompt "$prompt" ) <&3 3<&- &
 box=$!
 exec 3<&-

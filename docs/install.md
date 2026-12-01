@@ -155,6 +155,8 @@ What holds against the box is Claude Code's managed settings,
 `/etc/claude-code/managed-settings.json`. They also:
 
 - keep the auto-updater and claude.ai connectors off;
+- deny artifacts and cloud triggers (`Artifact*`, `RemoteTrigger`): account-level state any
+  session on the account can read or start;
 - skip registering the official plugin marketplace on first launch
   (`CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL`). It downloads from
   `downloads.claude.ai`, falling back to a git clone from GitHub. Under the default egress

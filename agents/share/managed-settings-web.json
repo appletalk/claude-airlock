@@ -16,5 +16,6 @@
     ]
   },
   "crossSessionInbound": "refuse",
+  "disableRemoteControl": true,
   "allowManagedHooksOnly": true
 }
