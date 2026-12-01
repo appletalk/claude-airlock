@@ -224,3 +224,10 @@ Otherwise the launch says why and goes on without it (the box then fails TLS to 
 through that listener, which is the safe way to fail). While a CA is published, a project
 secret named `NODE_EXTRA_CA_CERTS` is ignored, with a note; without one, it applies as before.
 No file, nothing changes.
+
+To make that fail closed, set `AIRLOCK_REQUIRE_INTERCEPT=1` in the config (or the launching
+environment). A launch is then refused, with the reason, when the box's posture isn't a proxy or
+its socket has no usable CA beside it: a project moved to a listener that doesn't intercept, a
+CA that failed to publish. The proxy side has its own check (airlock-envoy's
+`intercept-required` site line); this one catches what the site file can't see, the socket a
+project's boxes actually use.

@@ -99,10 +99,24 @@ _AIRLOCK_DNS_ENV="$AIRLOCK_DNS"
 _AIRLOCK_EXTRA_MOUNTS_ENV="${AIRLOCK_EXTRA_MOUNTS:-}"
 unset AIRLOCK_EXTRA_MOUNTS
 
+# Interception required (config or environment; either one turns it on, neither turns the
+# other's off): a launch is refused unless the box goes out through a proxy socket that
+# publishes an interception CA beside it.
+_AIRLOCK_REQUIRE_INTERCEPT_ENV="${AIRLOCK_REQUIRE_INTERCEPT:-}"
+unset AIRLOCK_REQUIRE_INTERCEPT
+
 CONFIG_FILE="${AIRLOCK_CONFIG:-$HOME/.config/claude-airlock/config}"
 # shellcheck disable=SC1090
 [ -f "$CONFIG_FILE" ] && source "$CONFIG_FILE"
 AIRLOCK_EXTRA_MOUNTS="${AIRLOCK_EXTRA_MOUNTS:-} $_AIRLOCK_EXTRA_MOUNTS_ENV"
+_REQUIRE_INTERCEPT=0
+for _ri in "${AIRLOCK_REQUIRE_INTERCEPT:-}" "$_AIRLOCK_REQUIRE_INTERCEPT_ENV"; do
+  case "$_ri" in
+    1) _REQUIRE_INTERCEPT=1 ;;
+    ''|0) ;;
+    *) echo "claude-airlock: AIRLOCK_REQUIRE_INTERCEPT is '$_ri', not 0 or 1; read as 1 (required)" >&2; _REQUIRE_INTERCEPT=1 ;;
+  esac
+done
 
 # The refcount primitives and the `session` subcommand live HERE, above the engine and
 # AIRLOCK_TMP_BASE checks, because the host `claude` wrapper calls them on every start
@@ -1383,6 +1397,11 @@ if [ "${1:-}" = "egress" ]; then
           elif [ -n "$_PROXY_CA" ]; then
             echo "  interception CA: $_PROXY_CA (the box's Claude Code trusts it: the proxy reads its Anthropic traffic)"
           fi
+          if [ "$_REQUIRE_INTERCEPT" = 1 ] && ! { _airlock_proxy_ca "$_egp" >/dev/null 2>&1 && [ -n "$_PROXY_CA" ]; }; then
+            echo "  interception required (AIRLOCK_REQUIRE_INTERCEPT) and no usable CA: launches are refused"
+          elif [ "$_REQUIRE_INTERCEPT" = 1 ]; then
+            echo "  interception required (AIRLOCK_REQUIRE_INTERCEPT): met"
+          fi
         fi
         if [ -s "$_egdir/sockets" ] && grep -qvxF "$_egp" "$_egdir/sockets"; then
           echo "  also reachable, outside the proxy (granted with 'airlock socket add'):"
@@ -2173,6 +2192,12 @@ if ! _egress_posture_valid "$EGRESS_MODE"; then
   echo "  Fix AIRLOCK_EGRESS_MODE in $CONFIG_FILE, or set one: airlock egress minimal | dev | proxy SOCKET" >&2
   exit 1
 fi
+if [ "$_REQUIRE_INTERCEPT" = 1 ] && ! _egress_is_proxy "$EGRESS_MODE"; then
+  echo "claude-airlock: interception is required here (AIRLOCK_REQUIRE_INTERCEPT), and egress is" >&2
+  echo "  '${EGRESS_MODE:-minimal}', not a proxy that can inspect; not launching." >&2
+  echo "  Set one on the host: airlock egress proxy SOCKET" >&2
+  exit 1
+fi
 if _egress_is_proxy "$EGRESS_MODE"; then
   EGRESS_PROXY="$(_egress_proxy_socket "$EGRESS_MODE")"
   if [ -z "$EGRESS_PROXY" ]; then
@@ -2190,6 +2215,13 @@ if _egress_is_proxy "$EGRESS_MODE"; then
     exit 1
   fi
   EGRESS_PROXY="$_egc"
+  if [ "$_REQUIRE_INTERCEPT" = 1 ] && ! { _airlock_proxy_ca "$EGRESS_PROXY" >/dev/null 2>&1 && [ -n "$_PROXY_CA" ]; }; then
+    echo "claude-airlock: interception is required here (AIRLOCK_REQUIRE_INTERCEPT), and the proxy" >&2
+    echo "  publishes no usable interception CA beside $EGRESS_PROXY; not launching." >&2
+    echo "  The listener needs an 'intercept ... anthropic prepare|on' line (airlock-envoy), or this" >&2
+    echo "  project another socket: airlock egress proxy SOCKET. airlock egress show says why." >&2
+    exit 1
+  fi
   if [ -n "${_REQ_EGRESS:-}" ]; then
     echo "claude-airlock: ignoring .airlock/config 'egress =' ($_REQ_EGRESS): in proxy mode the proxy decides." >&2
     _REQ_EGRESS=""

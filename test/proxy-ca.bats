@@ -225,3 +225,53 @@ MIIB
   refute arg_matches 'proxy-ca.crt'
   refute arg_matches 'NODE_EXTRA_CA_CERTS'
 }
+
+# Interception required (AIRLOCK_REQUIRE_INTERCEPT, config or environment): fail closed.
+@test "interception required, no CA beside the socket: not launched, said why" {
+  AIRLOCK_REQUIRE_INTERCEPT=1 run _launch "$P"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"interception is required here"* && "$output" == *"publishes no usable interception CA"* ]]
+  refute launched
+}
+
+@test "interception required, a CA not root's: not launched" {
+  ca; owns 1000 "$C"
+  AIRLOCK_REQUIRE_INTERCEPT=1 run _launch "$P"
+  [ "$status" -ne 0 ]; refute launched
+}
+
+@test "interception required, the CA published: launched and trusted" {
+  ca
+  AIRLOCK_REQUIRE_INTERCEPT=1 _launch "$P" >/dev/null 2>&1 || true
+  trusted
+}
+
+@test "interception required from the config: the environment can't turn it off" {
+  export TEST_AIRLOCK_CONFIG="$BATS_TEST_TMPDIR/config"
+  printf 'AIRLOCK_REQUIRE_INTERCEPT=1\n' > "$TEST_AIRLOCK_CONFIG"
+  AIRLOCK_REQUIRE_INTERCEPT=0 run _launch "$P"
+  [ "$status" -ne 0 ]; refute launched
+}
+
+@test "interception required, a posture that is not a proxy: not launched" {
+  _launch "$P" egress minimal >/dev/null
+  AIRLOCK_REQUIRE_INTERCEPT=1 run _launch "$P"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"not a proxy that can inspect"* ]]
+  refute launched
+}
+
+@test "interception required, a value not 0 or 1: read as required" {
+  AIRLOCK_REQUIRE_INTERCEPT=yes run _launch "$P"
+  [ "$status" -ne 0 ]; refute launched
+  [[ "$output" == *"read as 1 (required)"* ]]
+}
+
+@test "egress show: interception required, met or not" {
+  AIRLOCK_REQUIRE_INTERCEPT=1 run _launch "$P" egress show
+  [[ "$output" == *"interception required (AIRLOCK_REQUIRE_INTERCEPT) and no usable CA: launches are refused"* ]]
+  ca
+  AIRLOCK_REQUIRE_INTERCEPT=1 run _launch "$P" egress show
+  [[ "$output" == *"interception required (AIRLOCK_REQUIRE_INTERCEPT): met"* ]]
+}
+
