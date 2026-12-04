@@ -67,9 +67,9 @@ make install-airlock
 ```
 
 The groups file picks which [optional groups](images.md#optional-groups) `:dev` carries;
-an update from before groups existed builds core only until the file is there. It finishes by running `airlock doctor`, which checks the sandbox really works, and an offline
-smoke test of the dev image's tools. Run it again to
-update. Details are in the README.
+without it, `:dev` is core only. The install finishes by running `airlock doctor`, which
+checks the sandbox really works, and an offline smoke test of the dev image's tools. Run it
+again to update. Details are in the README.
 
 ## 2. airlock-envoy
 

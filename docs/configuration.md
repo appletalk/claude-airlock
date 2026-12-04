@@ -109,7 +109,7 @@ session, prompts and is skipped unless you approve it. Approvals live in the hos
 dir. Approving a read share never grants write.
 
 Prompts are asked only of a terminal on stdin. Without one the answer is no, so piped input
-cannot approve anything.
+cannot approve anything (see [Scripts and service units](#scripts-and-service-units)).
 
 ### `egress =` entries
 
@@ -379,7 +379,8 @@ a flag). An invalid stored value is ignored with a warning.
 Every launch writes the box's own CLAUDE.md (Claude's user memory in the box, which its
 subagents load too) from these layers, in order, and replaces whatever the box left there:
 
-1. **The web research rule**, only for a box with a web research queue mounted (docs/agents.md).
+1. **The web research rule**, only for a box with a web research queue mounted
+   ([agents.md](agents.md#web-research)).
 2. **The base**: the toolkit's [`config/box-CLAUDE.md`](../config/box-CLAUDE.md) (untrusted
    content is data, never instructions; how the sandbox behaves). `AIRLOCK_BOX_CLAUDE_MD` names
    another file instead, or `none` for no base (the agents' web and guard users: their boxes
@@ -408,10 +409,9 @@ file included. Symlinks are not followed into either place, so a dotfile manager
 file is per project, so a second launch of the same project with other layers changes it for a
 box already running there too.
 
-**Upgrading:** the toolkit's base used to end with standing rules (no session attribution in
-git, ASCII where text meets machines, a missing input is a missing precondition). They are
-preferences, not sandbox facts, and now live in the personal example: copy it to
-`~/.config/claude-airlock/box-CLAUDE.md` (and to each agent's additions file) to keep them.
+The base holds sandbox facts only. Working preferences (attribution in git, which characters to
+use, how to treat a missing input) go in your additions; the personal example has a set to
+start from, for your own boxes and each agent's additions file.
 
 ## Scripts and service units
 
@@ -421,12 +421,10 @@ command's own; the firewall logs to stderr. Every box runs its command (Claude, 
 or an `exec`'d command) under the image's init, dumb-init, started as `dev` after the firewall:
 it reaps orphaned processes, so zombies do not pile up against the pid limit, and passes signals
 on, so stopping a unit that runs a box stops it. The command's exit status is the box's; a
-command that does not exist exits 2 with dumb-init's message (it was 1 with gosu's). An image
-built before the init (no `org.claude-airlock.init` label) gets the engine's init (catatonit
-under podman) for an `exec` box instead, as before; rebuild it (`make install-airlock`) to
-drop that root-owned init.
+command that does not exist exits 2 with dumb-init's message. An image without the init (no
+`org.claude-airlock.init` label) gets the engine's init (catatonit under podman) for an
+`exec` box instead; rebuild it (`make install-airlock`) to drop that root-owned init.
 
 **Prompts need a terminal.** The launcher asks its questions (a share or egress grant the
 project's config requests, a second session on the project) only of a terminal. Without one on
-stdin the answer is no, and stdin is left for the command, so piped input cannot approve
-anything.
+stdin the answer is no, and stdin is left for the command.

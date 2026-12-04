@@ -41,11 +41,9 @@ the clone's untracked `image/certs/`) are checked and copied into each install; 
 Run `make install-airlock` again. Two things move on their own, and the install tracks
 both.
 
-**Updating from before optional groups:** `:dev` is built from the groups in
-`/etc/claude-airlock/groups`, and a host without that file gets a core-only `:dev`
-(no Python tooling, Node, Go, validators or clients). To keep the tools you had, create it
-first: `sudo install -d -m 0755 /etc/claude-airlock && echo all | sudo tee /etc/claude-airlock/groups`. The install prints the set it
-builds.
+**Optional groups.** `:dev` is built from the groups in `/etc/claude-airlock/groups`. A host
+without that file gets a core-only `:dev` (no Python tooling, Node, Go, validators or
+clients). The install prints the set it builds.
 
 **Claude Code.** The install resolves the current release and passes it to the base image
 build, so a new release rebuilds that layer instead of reusing the cached one. The dev
@@ -108,12 +106,9 @@ layer).
 
 ### The shared token (default)
 
-The token itself: [README, step 4](../README.md#4-auth-one-time). One token is shared by every box. This is a **convenience for disposable boxes, not a
-security tier**: logging in to each box by hand would be unusable friction.
-
-**Billing.** The `setup-token` path uses your **subscription quota**, not pay-per-token API
-credits. The TUI may show "Claude API"; that is cosmetic, so confirm with `/usage`.
-**Never** set `ANTHROPIC_API_KEY` in the box: it silently switches to metered API billing.
+The token itself, and what it bills: [README, step 4](../README.md#4-auth-one-time). One
+token is shared by every box. This is a **convenience for disposable boxes, not a security
+tier**: logging in to each box by hand would be unusable friction.
 
 ### One project that logs itself in
 
@@ -162,9 +157,9 @@ What holds against the box is Claude Code's managed settings,
 - skip registering the official plugin marketplace on first launch
   (`CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL`). It downloads from
   `downloads.claude.ai`, falling back to a git clone from GitHub. Under the default egress
-  both are refused, and Claude Code retried for weeks, each attempt a refusal (in the proxy
-  posture, in the proxy's log). A box that allows GitHub would have registered it through
-  the clone; there, add it by hand if you want it
+  both are refused, and Claude Code would keep retrying, each attempt a refusal (in the proxy
+  posture, in the proxy's log). A box that allows GitHub would register it through the
+  clone; there, add it by hand if you want it
   (`/plugin marketplace add anthropics/claude-plugins-official`). Claude Code's built-in
   plugins are unaffected;
 - refuse messages from your other Claude sessions (`crossSessionInbound`). Cross-session
@@ -190,16 +185,12 @@ airlock telemetry show    # always off
 ```
 
 **Remote Control.** Steering a session you started on this machine works with telemetry
-off on Claude Code 2.1.283 or later (2.1.154 to 2.1.282 refused it). Two Remote Control
+off (Claude Code 2.1.283 or later). Two Remote Control
 uses still need telemetry and are not supported in a box: starting a new session onto this
 machine from another device, and Remote Control under Trusted Devices.
 
 Never set `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` or `DISABLE_GROWTHBOOK` in a box you
 want to steer remotely: they turn off feature-flag evaluation, which Remote Control needs.
-
-The old `airlock telemetry on` switch is retired. A project still switched on is turned off
-at its next launch, with a notice, and `make install-airlock` clears the leftover switch for
-every project and lists them.
 
 ## Statusline
 
