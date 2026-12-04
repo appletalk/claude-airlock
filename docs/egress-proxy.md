@@ -45,7 +45,7 @@ order is in [setup.md](setup.md).
 
 Everything in the box has to go through the proxy, so tools that ignore the proxy
 variables fail rather than leak. The box has no DNS, and SSH remotes or raw TCP have no
-route. Images built before this posture are refused with a message to rebuild them.
+route. An image without the proxy bridge is refused with a message to rebuild it.
 
 ## Guarantees
 
@@ -130,7 +130,6 @@ For the Forgejo host (rules `forgejo`) the proxy has a credential for, the box's
 CLI) is set up from the environment, the way `gh` is: `GITEA_CLI_HOST=http://<host>`,
 `GITEA_INSTANCE_SSH_HOST=<host>` and `GITEA_TOKEN`, a placeholder the proxy replaces with the
 bot's. No config file is written. gt matches the repo's (rewritten) remote to that instance.
-An image built before gt replaced tea has only tea, which no longer gets a login: rebuild it.
 
 - gt takes one instance from the environment, so with several Forgejo hosts it gets the first;
   the launch says so, and the box's CLAUDE.md says gt isn't set up for the others.
@@ -222,7 +221,7 @@ only if:
 
 Otherwise the launch says why and goes on without it (the box then fails TLS to Anthropic
 through that listener, which is the safe way to fail). While a CA is published, a project
-secret named `NODE_EXTRA_CA_CERTS` is ignored, with a note; without one, it applies as before.
+secret named `NODE_EXTRA_CA_CERTS` is ignored, with a note; without one, it applies.
 No file, nothing changes.
 
 To make that fail closed, set `AIRLOCK_REQUIRE_INTERCEPT=1` in the config (or the launching

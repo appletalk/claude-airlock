@@ -244,8 +244,7 @@ python3 /srv/claude-web/lib/web.py answer <id> --wait 30   # in the background
 ```
 
 The agent's box instructions tell it to fetch the answer as a background command and carry on,
-so a wait never blocks the session. `--wait` is in minutes, 0 to 60; a larger value is refused
-(an agent once passed seconds).
+so a wait never blocks the session. `--wait` is in minutes, 0 to 60; a larger value is refused.
 
 Each question goes through three steps:
 
@@ -533,7 +532,7 @@ machine (nothing leaves it):
   still being removed after a crash) gets a suffix (`-2`, `-3`, ...); nothing is replaced.
   Boxes outside a session take `airlock-<project>`.
 - The engine keeps no copy of a box's output (`--log-driver none`, with a terminal or
-  without), so it no longer reaches the journal on its own: an interactive box's screen stays
+  without), so it doesn't reach the journal on its own: an interactive box's screen stays
   in the terminal, and a headless box's output goes where its caller sends it (a worker's result
   file; what a worker leaves on stdout or stderr is its unit's log, which is the journal).
   `podman logs` shows nothing.

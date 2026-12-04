@@ -54,8 +54,7 @@ with its pins and checks.
 | `python-mcp` | wheels: `mcp` (MCP Python SDK 2.x) | `python` | |
 | `python-build` | wheels: build backends (hatchling, setuptools, wheel, flit-core, poetry-core, setuptools-scm, uv-build), for offline editable and local installs | `python` | |
 
-Sizes are rough, from one amd64 build's layers. Not measured: the apt-based groups, which
-shared one 993 MB layer with the core before the split.
+Sizes are rough, from one amd64 build's layers. The apt-based groups are not measured.
 
 - **Each group is self-contained** and always adds the same tools. A group that needs
   another one fails the install unless both are selected; it never pulls the other one in

@@ -12,7 +12,7 @@ stack has no iptables, so the firewall posture can't come up under it.
 
 `bin/update-runsc` installs runsc from Google's release bucket into `/usr/local/bin`, root-owned
 (the boxes' runtime must not be writable by the users who run them). It tracks the latest
-release, takes the tarball (upstream stopped publishing the loose binaries), checks it against
+release, takes the tarball, checks it against
 the bucket's sha512, installs only runsc, its containerd shim and gVisor's `gvisor-bin/` helpers
 (a tarball holding anything else is refused), and logs every change to
 `/var/log/update-runsc.log`.

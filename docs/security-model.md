@@ -106,7 +106,7 @@ write, and widening anything always prompts on the host.
   drops to `dev` and execs the box's init (dumb-init) in its own place, so PID 1 is `dev`
   with no usable capability. The engine's `--init` would run as root for the box's whole
   life; the launcher passes `--init=false` to images that carry the init, and `--init` only
-  for an `exec` box on an image built before it.
+  for an `exec` box on an image without it.
 - No file in a box is setuid or setgid. Each image strips every bit after its last package
   install (the base system's `su`, `mount`, `passwd` and the like stay installed, as ordinary
   programs), and the image smoke test fails on a box that has one. no_new_privs already stopped
@@ -185,7 +185,7 @@ checks each of these by behaviour, as `dev`.
 
 Under pasta the launcher passes `--map-guest-addr none`, so `169.254.1.2`
 (`host.containers.internal`) reaches nothing. Podman already declines to map the gateway
-address and forwards no ports. Host loopback services were never reachable. This is a
+address and forwards no ports. Host loopback services are not reachable either. This is a
 layer *under* the firewall: the box has no route to the host even if its own rules are
 wrong.
 
@@ -226,7 +226,7 @@ A new project gets the theme and a few UI preferences from your host file, nothi
 Not the account profile, not the host install's `userID` / `machineID` (Claude generates
 fresh ones per box), and not `githubRepoPaths`, the map of every other repo on the machine.
 
-Projects created before the allowlist are cleaned at launch:
+An existing project's file is cleaned at launch:
 
 - the repo map, always;
 - the install identifiers, only while they still equal the host's, so identifiers a box

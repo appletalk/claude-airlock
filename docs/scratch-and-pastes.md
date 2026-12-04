@@ -33,12 +33,6 @@ where scratch lives.
 - **Bare `/tmp` stays ephemeral on purpose,** so `pip`, `pytest` and build temp files stay
   container-local instead of consuming the host's RAM-backed `tmpfs`.
 
-**Upgrading from `/tmp/airlock`.** Re-source the wrapper in open terminals (or open new
-ones), and let running boxes exit; until then old and new sessions name different scratch
-directories. Nothing in `/tmp/airlock/<slug>` (caches, pastes) is moved. Copy what you
-need into the new directory, then remove `/tmp/airlock` when no session uses it (or let a
-reboot do it).
-
 **Tell Claude about it.** Claude only follows the convention if told to. The box is
 briefed automatically (`config/box-CLAUDE.md` goes into its CLAUDE.md on every launch). For **host**
 Claude, paste [`config/host-CLAUDE.md`](../config/host-CLAUDE.md) into your global
@@ -104,7 +98,7 @@ does not ask; it ends with a note (from a bundle too) while neither this nor
   An animated or multi-page image becomes its first frame.
 - Python runs isolated (`python3 -I`), so a Pillow installed with `pip install --user` is
   not seen: install the distribution's package.
-- The agents' `<command> paste` (docs/agents.md) shares this code
+- The agents' `<command> paste` ([agents.md](agents.md#day-to-day)) shares this code
   (`lib/clipboard-image.sh`), so both read and convert alike.
 
 **Every failure removes the output file.** A missing paste always means the grab failed,
