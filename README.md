@@ -261,7 +261,6 @@ More in [docs/configuration.md](docs/configuration.md#secrets-airlock-secret).
 | Images, offline config validators, corporate CA certs | [docs/images.md](docs/images.md) |
 | Security model, known limitations, host hardening | [docs/security-model.md](docs/security-model.md) |
 | Reporting a vulnerability | [SECURITY.md](SECURITY.md) |
-| Security reviews | [docs/SECURITY-REVIEW.md](docs/SECURITY-REVIEW.md), [docs/security-review-2026-09-22.md](docs/security-review-2026-09-22.md) |
 
 ## Development
 

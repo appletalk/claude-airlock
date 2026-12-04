@@ -156,7 +156,8 @@ with npm and Playwright's own installer, at whatever version is current.
   runs, so lint results cannot differ between CI and a box. (A host with its own system
   shellcheck uses that one: `.tooling/` sits in a directory boxes can write to.)
 
-Only the Debian packages float, on the weekly refresh.
+Only Debian floats: the `debian:trixie-slim` base is pulled by tag, not digest, and its
+packages move on the weekly refresh.
 
 ## Corporate or internal CA certificates
 

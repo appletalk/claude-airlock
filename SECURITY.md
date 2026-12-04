@@ -58,9 +58,8 @@ Anything that lets a box exceed its intended authority. For example:
 ## Known limitations, not vulnerabilities
 
 These are documented, deliberate trade-offs; see
-[docs/security-model.md](docs/security-model.md) and
-[docs/SECURITY-REVIEW.md](docs/SECURITY-REVIEW.md). A report that only restates one is not
-a finding. A way to *worsen* one, or a practical exploit that changes our risk assessment,
+[docs/security-model.md](docs/security-model.md#known-limitations). A report that only
+restates one is not a vulnerability. A way to *worsen* one, or a practical exploit that changes our risk assessment,
 is very welcome.
 
 - **DNS is a low-bandwidth exfiltration channel.** DNS is pinned to the configured

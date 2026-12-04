@@ -38,7 +38,9 @@ review what the box wrote before the host acts on it.
 
 The firewall resolves each allowed domain to its IPs and permits TCP/443 to those IPs. It
 does not, and at that layer cannot, inspect the TLS SNI. So **any** site that resolves to
-an IP already on the allowlist is reachable, approved or not.
+an IP already on the allowlist is reachable, approved or not. That holds for any shared IP:
+a CDN edge, a reverse proxy, a load balancer, an internal ingress address that fronts many
+services. Granting one name behind such an address grants every service behind it.
 
 This matters most when you open a registry group. npm and PyPI sit behind large shared
 CDNs, so `airlock egress dev` in effect allows a slice of that CDN's address space, and an
@@ -49,6 +51,9 @@ registry group as a broad, if legitimate-looking, exfiltration surface.
   the whole `dev` group.
 - Closing the gap fully needs an SNI-aware filtering proxy, such as the proxy posture
   above.
+
+Names are resolved once, when the firewall comes up at box start. If an allowed host moves
+to new addresses during a session, the box cannot reach them until its next launch.
 
 ### DNS is pinned, which narrows exfiltration but does not close it
 
@@ -389,6 +394,14 @@ reads it: exfiltration with no network involved. So both the launcher and the ho
 `claude` wrapper refuse to start while any symlink exists under
 `~/.claude/projects/<slug>/`, and name it. They never delete it: a link there is either an
 attack you need to know about or something you did on purpose.
+
+### Project state can collide between paths
+
+The per-project state directory is named after the project path with every character other
+than a letter or digit turned into `-`. So distinct paths can share one name:
+`~/dev/foo-bar` and `~/dev/foo/bar` both map to `...-dev-foo-bar`, and the two projects
+then share secrets, egress and share approvals, mounts, sockets and modes. A grant made for
+one applies silently to the other. Avoid project paths that differ only in punctuation.
 
 ## Host hardening for rootless Podman (optional, recommended)
 
