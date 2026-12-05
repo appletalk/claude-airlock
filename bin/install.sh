@@ -111,7 +111,7 @@ _ca_check() {  # _ca_check COPY NAME: PEM CA certificates only; subjects and fin
     [ "$line" != "-----END CERTIFICATE-----" ] || { blocks+=("$cur"); cur=""; }
   done <<< "$pem"
   for b in "${blocks[@]}"; do
-    openssl x509 -noout -ext basicConstraints <<< "$b" 2>/dev/null | grep -q 'CA:TRUE' \
+    openssl x509 -noout -ext basicConstraints <<< "$b" 2>/dev/null | grep 'CA:TRUE' >/dev/null \
       || _ca_die "$2: a certificate does not parse, or is not a CA (basicConstraints CA:TRUE)"
     CA_INFO+=("${2##*/}: $(openssl x509 -noout -subject <<< "$b" | sed 's/^subject=[[:space:]]*//'), $(openssl x509 -noout -fingerprint -sha256 <<< "$b" | sed 's/^.*=//')")
   done
@@ -678,7 +678,7 @@ _rc_done=""
 for _rc in "$HOME/.zshrc" "$HOME/.zshrc.local" "$HOME/.zshenv" "$HOME/.zprofile"; do
   [ -f "$_rc" ] || continue
   if grep -vE '^[[:space:]]*#' "$_rc" | grep -E 'shell/claude-airlock\.zsh' \
-      | grep -qF -e "$INSTALL_ROOT/current" -e 'claude-airlock/current/'; then
+      | grep -F -e "$INSTALL_ROOT/current" -e 'claude-airlock/current/' >/dev/null; then
     _rc_done=1
   fi
 done

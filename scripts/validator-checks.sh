@@ -67,7 +67,7 @@ expect_fail() {
 # Work on a writable copy: the fixtures are mounted read-only, and some linters
 # want to write a cache next to the files they read.
 work="$(mktemp -d)"
-cp -r "$FIXTURES"/. "$work"/
+cp -R "$FIXTURES"/. "$work"/
 cd "$work" || exit 1
 
 # The record of what was built must match the image, both ways: a listed group's probe
@@ -181,7 +181,7 @@ expect_ok   "ansible-lint resolves and passes a Windows play"   lint_resolves an
 
 # shellcheck disable=SC2317,SC2329
 collection_lists() { command -v ansible-doc >/dev/null || return 127
-                     ansible-doc -l "$1" 2>/dev/null | grep -q "^$1\."; }
+                     ansible-doc -l "$1" 2>/dev/null | grep "^$1\." >/dev/null; }
 hdr "more Ansible collections (offline)" ansible-collections
 expect_ok   "syntax-check resolves a module from each collection" ansible-playbook --syntax-check ansible/collections-good.yml
 expect_ok   "syntax-check rejects an unknown module"              unresolved ansible/collections-bad-module.yml community.general.doesnotexist

@@ -1632,7 +1632,7 @@ manifest="$ROOT$ETC/.installed"
 # The manifest: one line per file it installed, "<path> <sha256 of what it wrote>".
 # (paths compared as fixed strings: awk -v would read the backslash of a unit name like
 # home-a\x2db.mount as an escape)
-first_field_is() { cut -d' ' -f1 | grep -qxF -- "$1"; }
+first_field_is() { cut -d' ' -f1 | grep -xF -- "$1" >/dev/null; }
 in_manifest() { [ -f "$manifest" ] && first_field_is "$1" < "$manifest"; }
 recorded() { [ -f "$manifest" ] && while read -r mp ms; do [ "$mp" != "$1" ] || { echo "$ms"; return; }; done < "$manifest"; }
 sum_of() { sha256sum < "$ROOT$1" | cut -d' ' -f1; }
@@ -1693,7 +1693,7 @@ elif [ -z "$ROOT" ] || [ -n "${AIRLOCK_AGENTS_ENVOY_LIST:-}" ]; then
     for u in "$AGENT" $GUARD $AUDITOR; do
         while read -r l; do
             [ -n "$l" ] || continue
-            if awk -v l="$l" '$1 == l && $2 == "web"' <<< "$envoy_list" | grep -q .; then
+            if awk -v l="$l" '$1 == l && $2 == "web"' <<< "$envoy_list" | grep . >/dev/null; then
                 pause "airlock-envoy listener $l is $u's and has the open web; only ${WEB:-the web user}'s listeners may (research goes through the gate)"
             fi
         done < <(awk -v u="$u" '$2 == "client" && $3 == u { print $1 }' <<< "$envoy_list")
@@ -1915,7 +1915,7 @@ done
 
 # WSL: two ways around the agent users that WSL adds by default (docs/agents.md, WSL).
 if [ -z "$ROOT" ] && grep -qi microsoft /proc/sys/kernel/osrelease 2>/dev/null; then
-    if [ -z "${ACCEPT[wsl-interop]:-}" ] && [ -r /proc/sys/fs/binfmt_misc/WSLInterop ] && head -1 /proc/sys/fs/binfmt_misc/WSLInterop | grep -q enabled; then
+    if [ -z "${ACCEPT[wsl-interop]:-}" ] && [ -r /proc/sys/fs/binfmt_misc/WSLInterop ] && head -1 /proc/sys/fs/binfmt_misc/WSLInterop | grep enabled >/dev/null; then
         pause "WSL interop is on: any Linux user, the agents too, can run Windows programs as you. Set enabled=false under [interop] in /etc/wsl.conf, or accept wsl-interop in agents.conf"
     fi
     if [ -z "${ACCEPT[wsl-drives]:-}" ] && getent passwd "${UID_OF[agent]}" >/dev/null; then
@@ -1939,7 +1939,7 @@ for r in "${ROLES[@]}"; do
     [ -z "$clash" ] || pause "group $clash has a gid inside ${NAME[$r]}'s subordinate ids ($s0+$SUB_COUNT): pick another subuid start"
 done
 # Users from a directory (SSSD, winbind, LDAP) can take uids the local files don't show.
-if { [ -e "$ROOT/etc/sssd/sssd.conf" ] || sed 's/#.*//' "$ROOT/etc/nsswitch.conf" 2>/dev/null | grep -qE '^[[:space:]]*passwd:(.*[[:space:]])?(sss|winbind|ldap|nis|nisplus)([[:space:]]|$)'; } \
+if { [ -e "$ROOT/etc/sssd/sssd.conf" ] || sed 's/#.*//' "$ROOT/etc/nsswitch.conf" 2>/dev/null | grep -E '^[[:space:]]*passwd:(.*[[:space:]])?(sss|winbind|ldap|nis|nisplus)([[:space:]]|$)' >/dev/null; } \
         && [ -z "${ACCEPT[id-ranges]:-}" ]; then
     pause "users come from a directory service (SSSD, winbind or LDAP): check the agents' uids and subordinate id ranges don't overlap its ID mapping, then accept id-ranges in agents.conf"
 fi
