@@ -15,12 +15,12 @@ setup() {
   BATS_COMMIT="$(sed -n 's/^BATS_COMMIT="\(.*\)"$/\1/p' "$R/scripts/bootstrap-tools.sh")"
 
   # A stand-in shellcheck release: a tarball laid out like the real one.
-  mkdir -p "$BATS_TEST_TMPDIR/rel/shellcheck-v0.11.0"
-  printf '#!/bin/sh\necho "version: 0.11.0"\n' > "$BATS_TEST_TMPDIR/rel/shellcheck-v0.11.0/shellcheck"
-  chmod +x "$BATS_TEST_TMPDIR/rel/shellcheck-v0.11.0/shellcheck"
-  tar -cJf "$BATS_TEST_TMPDIR/sc.tar.xz" -C "$BATS_TEST_TMPDIR/rel" shellcheck-v0.11.0
+  mkdir -p "$BATS_TEST_TMPDIR/rel/shellcheck-v0.12.0"
+  printf '#!/bin/sh\necho "version: 0.12.0"\n' > "$BATS_TEST_TMPDIR/rel/shellcheck-v0.12.0/shellcheck"
+  chmod +x "$BATS_TEST_TMPDIR/rel/shellcheck-v0.12.0/shellcheck"
+  tar -cJf "$BATS_TEST_TMPDIR/sc.tar.xz" -C "$BATS_TEST_TMPDIR/rel" shellcheck-v0.12.0
   TAR_SHA="$(sha256sum "$BATS_TEST_TMPDIR/sc.tar.xz" | cut -d' ' -f1)"
-  BIN_SHA="$(sha256sum "$BATS_TEST_TMPDIR/rel/shellcheck-v0.11.0/shellcheck" | cut -d' ' -f1)"
+  BIN_SHA="$(sha256sum "$BATS_TEST_TMPDIR/rel/shellcheck-v0.12.0/shellcheck" | cut -d' ' -f1)"
 
   cat > "$STUBBIN/uname" <<'EOF'
 #!/bin/sh
@@ -57,9 +57,9 @@ T() { printf '%s' "$R/.tooling"; }
   pin_to_stub
   boot
   [ "$status" -eq 0 ]
-  [ "$("$(T)/bin/shellcheck" --version)" = "version: 0.11.0" ]
+  [ "$("$(T)/bin/shellcheck" --version)" = "version: 0.12.0" ]
   [[ "$output" != *"Bats stub"* ]]          # the stub clone's bats was never executed
-  [[ "$output" != *"version: 0.11.0"* ]]    # nor the installed shellcheck
+  [[ "$output" != *"version: 0.12.0"* ]]    # nor the installed shellcheck
   [ "$(readlink "$(T)/bin/bats")" = "../bats-core/bin/bats" ]
 }
 
@@ -81,11 +81,11 @@ T() { printf '%s' "$R/.tooling"; }
 @test "an existing shellcheck is re-hashed: a swapped one is replaced, a verified one kept" {
   pin_to_stub
   mkdir -p "$(T)/bin"
-  printf '#!/bin/sh\necho "version: 0.11.0"  # swapped\n' > "$(T)/bin/shellcheck"
+  printf '#!/bin/sh\necho "version: 0.12.0"  # swapped\n' > "$(T)/bin/shellcheck"
   chmod +x "$(T)/bin/shellcheck"
   boot
   [ "$status" -eq 0 ]
-  cmp "$(T)/bin/shellcheck" "$BATS_TEST_TMPDIR/rel/shellcheck-v0.11.0/shellcheck"
+  cmp "$(T)/bin/shellcheck" "$BATS_TEST_TMPDIR/rel/shellcheck-v0.12.0/shellcheck"
   : > "$STUB_LOG"
   boot
   refute grep -q '^curl' "$STUB_LOG"      # verified copy: no re-download

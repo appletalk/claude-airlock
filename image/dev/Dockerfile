@@ -130,14 +130,14 @@ RUN chmod 0555 /usr/local/bin/airlock-pg-start
 # tarball checked by sha256; bats is a git checkout of the release tag verified against
 # its commit id (bats publishes no release artifact, and GitHub's generated tag archives
 # are not guaranteed byte-stable).
-ARG SHELLCHECK_VERSION=0.11.0
+ARG SHELLCHECK_VERSION=0.12.0
 ARG BATS_VERSION=1.14.0
 ARG BATS_COMMIT=eb7f42f8d608ac693d7a4b67474f6714ea68cfc5
 RUN set -eux; \
     arch="$(dpkg --print-architecture)"; \
     case "$arch" in \
-      amd64) scarch=x86_64;  sha=8c3be12b05d5c177a04c29e3c78ce89ac86f1595681cab149b65b97c4e227198 ;; \
-      arm64) scarch=aarch64; sha=12b331c1d2db6b9eb13cfca64306b1b157a86eb69db83023e261eaa7e7c14588 ;; \
+      amd64) scarch=x86_64;  sha=28827970d4166f58329182a0593f506ea54b40e34f18414ff43392baff9dc754 ;; \
+      arm64) scarch=aarch64; sha=ce1d8583a588c1065afc6808ee2d80746d463228323281e625300b3c5df35491 ;; \
       *) echo "unsupported arch: $arch" >&2; exit 1 ;; \
     esac; \
     curl -fsSL "https://github.com/koalaman/shellcheck/releases/download/v${SHELLCHECK_VERSION}/shellcheck-v${SHELLCHECK_VERSION}.linux.${scarch}.tar.xz" -o /tmp/sc.txz; \
@@ -245,12 +245,12 @@ RUN set -eux; \
 # interpreter builds (from GitHub, which a box doesn't reach). A project pinned to
 # another Python version fails with uv's "no interpreter found" message instead of a
 # network error.
-ARG UV_VERSION=0.13.10
+ARG UV_VERSION=0.13.13
 RUN set -eux; \
     if ! airlock-group python; then exit 0; fi; \
     case "$(dpkg --print-architecture)" in \
-      amd64) uarch=x86_64; sha=bf65ac1a0af10f92c522d91ac096c7c0a39657647b155577e7836c2cbbb4526c ;; \
-      arm64) uarch=aarch64; sha=14590f644805a6234ffe071154340669e38137f38e60aa9629690119704107d2 ;; \
+      amd64) uarch=x86_64; sha=f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9 ;; \
+      arm64) uarch=aarch64; sha=0fde2c32458c8679c6abfd391a99a3c313527d777859ac2331aa9882bff0aa9e ;; \
       *) echo "unsupported arch" >&2; exit 1 ;; \
     esac; \
     d="uv-${uarch}-unknown-linux-gnu"; \
@@ -373,15 +373,15 @@ RUN set -eux; \
 
 # terraform group: `fmt` only (see scope note above). tflint carries its terraform
 # ruleset inside the binary, so it lints with no plugin download.
-ARG TERRAFORM_VERSION=1.17.2
+ARG TERRAFORM_VERSION=1.17.3
 ARG TFLINT_VERSION=0.66.0
 RUN set -eux; \
     if ! airlock-group terraform; then exit 0; fi; \
     arch="$(dpkg --print-architecture)"; \
     case "$arch" in \
-      amd64) tfsha=e6f16b2f0b137ee5729caa8c4e79a3bae4ee261acd198a1fcfa8584a6296605b; \
+      amd64) tfsha=c020da3e2b9e6ab1484119034bfe4233aa2b1669fc10e2455edded020ccd0510; \
              tlsha=22be11cadc25cd02401e94c0ccc91aa63467debb8485c2a755d98f4c0a9d1e2e ;; \
-      arm64) tfsha=858e08c181a76b6b223e8c767a8e983922eebe2d062db949a2de66ce040c368c; \
+      arm64) tfsha=f776c79bfd8ab9c2ddef36a2a2c27b8b44f9cd0ab56f7e6ce1e39e5884a985db; \
              tlsha=1105a0a5ddee7cdac7957a3475571a946b839192ea1bc0c722c6c4686001067e ;; \
       *) echo "unsupported arch: $arch" >&2; exit 1 ;; \
     esac; \
@@ -487,13 +487,13 @@ RUN set -eux; \
 # provider (http:, s3:), is the out-of-scope half. A CGO-free Go build (no libc
 # dependency); like Alloy a large binary, since every contrib component is linked in.
 # Upstream publishes one .sha256 per artifact (no combined checksums file).
-ARG OTELCOL_CONTRIB_VERSION=0.165.0
+ARG OTELCOL_CONTRIB_VERSION=0.166.0
 RUN set -eux; \
     if ! airlock-group otelcol; then exit 0; fi; \
     arch="$(dpkg --print-architecture)"; \
     case "$arch" in \
-      amd64) sha=bd6e73d94bf3359ad6fac25529a8ee308adb9b0b8a0e8af034ed3891fbe5aa33 ;; \
-      arm64) sha=376420729c862230807bc89811d07d10031eaeca3f6481fe371a2bdcefd2c8fa ;; \
+      amd64) sha=928cb39c115d428c53211818b7e33cd8b26810b8896dc74e0bd13b8d1457c391 ;; \
+      arm64) sha=595e0f99e24d6e161f6fb4a0deea28ac18c4b93c5a4ee482fd3c0f85cbf15582 ;; \
       *) echo "unsupported arch: $arch" >&2; exit 1 ;; \
     esac; \
     curl -fsSL "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v${OTELCOL_CONTRIB_VERSION}/otelcol-contrib_${OTELCOL_CONTRIB_VERSION}_linux_${arch}.tar.gz" -o /tmp/otelcol.tgz; \
@@ -520,14 +520,14 @@ RUN set -eux; \
 # AllUsers module path: the box's $HOME is a fresh mount every session, so a
 # CurrentUser install would vanish. Baking it here is also what makes the linter
 # work with zero egress.
-ARG POWERSHELL_VERSION=7.6.10
+ARG POWERSHELL_VERSION=7.7.0
 ARG PSSCRIPTANALYZER_VERSION=1.25.0
 RUN set -eux; \
     if ! airlock-group powershell; then exit 0; fi; \
     arch="$(dpkg --print-architecture)"; \
     case "$arch" in \
-      amd64) parch=x64;   sha=e261cabc91c78a9afe8d1e5f24731ab0d38204735ab2ec94b0af55102652e10d ;; \
-      arm64) parch=arm64; sha=439432cdecf4418413b9a8f547e3ab4d9b40e8e4258913ec3d15fc92c67a9235 ;; \
+      amd64) parch=x64;   sha=c89d9c682d2c403dfe726f3df948e359675235a5bd6fab535776de69729ca0cb ;; \
+      arm64) parch=arm64; sha=e59c89776eaa59790d44b3edd14277435225ab08b6e7603763101b89de83d935 ;; \
       *) echo "unsupported arch: $arch" >&2; exit 1 ;; \
     esac; \
     curl -fsSL "https://github.com/PowerShell/PowerShell/releases/download/v${POWERSHELL_VERSION}/powershell-${POWERSHELL_VERSION}-linux-${parch}.tar.gz" -o /tmp/pwsh.tgz; \
@@ -687,17 +687,17 @@ RUN set -eux; \
 # `helm lint|template` on a local chart, `kubectl kustomize`, `sops filestatus`.
 # Pinned by version + sha256 per arch, same as the validators. drill is core (the apt
 # layer at the top).
-ARG KUBECTL_VERSION=1.37.2
+ARG KUBECTL_VERSION=1.37.3
 ARG HELM_VERSION=4.3.2
 ARG SOPS_VERSION=3.13.3
 RUN set -eux; \
     if ! airlock-group kubernetes; then exit 0; fi; \
     arch="$(dpkg --print-architecture)"; \
     case "$arch" in \
-      amd64) kcsha=c04487523e7aa7d1493f7808174c899db93d7a9cf57531420cd76b9bd415f8f4; \
+      amd64) kcsha=9a1b55af2795b25dd288dbef62387db9b5530087ab918d28c6ad067f2e3cb07c; \
              hmsha=d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983; \
              spsha=e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b ;; \
-      arm64) kcsha=fcc16f63186659d9722014b7e02d5fdd2d4e669cb8c0ab66365d7d3b8ba03509; \
+      arm64) kcsha=da160b41491cc5c5e575d78bb665810fb900f70fad666d834094b24ec56d304f; \
              hmsha=df31cb61680ef728f82c770e5280dd565617bee6b039d37e85c677288be4bbb0; \
              spsha=53b0abacd38ef1b12a66d6c100956691b9cefce018d91f81e73ddf7438b94d77 ;; \
       *) echo "unsupported arch: $arch" >&2; exit 1 ;; \
@@ -719,7 +719,7 @@ ENV SOPS_DISABLE_VERSION_CHECK=1
 
 # gt (Gitea CLI, gitea.com/gitea/cli): the release binary from dl.gitea.com. The pins come from
 # the release's checksums.txt (GPG-signed upstream; that key is not verified here).
-ARG GT_VERSION=2.0.0
+ARG GT_VERSION=2.1.0
 # fj (forgejo-cli, codeberg.org/forgejo-contrib/forgejo-cli): Forgejo's own CLI, here for its
 # --help (the box's Forgejo client is gt; fj gets no login). Upstream publishes no checksums, so
 # these pins are the release tarballs' sha256 as first downloaded. Dynamically linked against
@@ -729,9 +729,9 @@ RUN set -eux; \
     if ! airlock-group forgejo; then exit 0; fi; \
     arch="$(dpkg --print-architecture)"; \
     case "$arch" in \
-      amd64) gtsha=228cc69be2089a4bba06762b262fd61fdc6ce95d92e01e2bce1c29465bbb498e; \
+      amd64) gtsha=9213ab0a6b955f92e8e5e6cbcff811c58d53762cac96e7a84c79061deb0c010d; \
              fjarch=x86_64; fjsha=6803c12eed17bfadb40ba95da2a6ab58f9b4a7dc10eabfe3512fce7e2fe6216f ;; \
-      arm64) gtsha=40267c0d907501843a9fefc1a79ff589716d3ea65f8e92e1821be1d579808282; \
+      arm64) gtsha=a97d1bd0a3690ab6a642bf4b239bbb1ba5f2e20f06dd4664322b826780f5449e; \
              fjarch=aarch64; fjsha=198987908e194704b4a350119596547bc95cd9b6518024d6d02c26f061cfce83 ;; \
       *) echo "unsupported arch: $arch" >&2; exit 1 ;; \
     esac; \
