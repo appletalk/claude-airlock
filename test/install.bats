@@ -329,7 +329,7 @@ _install_clone() {
 _mkca() {
   local ext="basicConstraints=critical,CA:TRUE"; [ "${3:-}" = leaf ] && ext="basicConstraints=CA:FALSE"
   mkdir -p "$1"
-  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$BATS_TEST_TMPDIR/$2.key" \
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-384 -sha384 -nodes -keyout "$BATS_TEST_TMPDIR/$2.key" \
     -out "$1/$2.crt" -days 2 -subj "/CN=$2" -addext "$ext" 2>/dev/null
 }
 # _ca_root DIR: stat answers "root's, 0755" for DIR, what is in it and every directory above it

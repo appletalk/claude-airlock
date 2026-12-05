@@ -63,8 +63,8 @@ launched() { engine_args | grep -q '^ENGINE_INVOKED='; }
 arg_matches() { engine_args | grep -q -- "$1"; }
 # A CA as airlock-envoy publishes it: root's, 0644, PEM.
 PEM='-----BEGIN CERTIFICATE-----
-MIIBkTCCATegAwIBAgIUAbCdEf0123456789abcdefABCDEFGHIJKLMNOwCgYIKoZI
-zj0EAwIwKTEnMCUGA1UEAwweYWlybG9jay1lbnZveSBpbnRlcmNlcHRpb24gQ0Ew
+MIIB4zCCAWigAwIBAgIUAbCdEf0123456789abcdefABCDEwCgYIKoZIzj0EAwMw
+KDEmMCQGA1UEAwwdYWlybG9jay1lbnZveSBpbnRlcmNlcHRpb24gQ0EwHhcNMDAw
 -----END CERTIFICATE-----'
 ca() { printf '%s\n' "${1-$PEM}" > "$C"; chmod 644 "$C"; owns 0 "$C"; }
 trusted() {
@@ -135,10 +135,10 @@ $PEM"
 
 @test "not PEM certificates only (a key, other text, an unclosed block, nothing): not used" {
   for body in "-----BEGIN PRIVATE KEY-----
-MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg
+MIG2AgEAMBAGByqGSM49AgEGBSuBBAAiBIGeMIGbAgEBBDAA
 -----END PRIVATE KEY-----" "$PEM
 not base64 here" "-----BEGIN CERTIFICATE-----
-MIIBkTCCATegAwIBAgIU" "" "# a comment
+MIIB4zCCAWigAwIBAgIU" "" "# a comment
 $PEM" "-----BEGIN CERTIFICATE-----
 -----BEGIN CERTIFICATE-----
 MIIB
