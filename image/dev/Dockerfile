@@ -270,13 +270,13 @@ ENV UV_PYTHON_DOWNLOADS=never
 # the release); it used to float to "newest v24.x at build time" on TLS alone, the one
 # download in the image a re-tag or a bad mirror could change silently. Bump with the
 # other pins.
-ARG NODE_VERSION=24.22.3
+ARG NODE_VERSION=24.24.0
 RUN set -eux; \
     if ! airlock-group node; then exit 0; fi; \
     arch="$(dpkg --print-architecture)"; \
     case "$arch" in \
-      amd64) narch=x64;   sha=4f2b175a6d53a5c617a80dba2676238a0688cef28c6da4eba35c7d844e66fcfb ;; \
-      arm64) narch=arm64; sha=6e51a2ada00f0011cc266f65d98922b403d7ad88f809ca2aa615a5fe1ce6e86c ;; \
+      amd64) narch=x64;   sha=e18f625c59096773a08eabc889e41a9b44a265478ca3ad36441b66f8216dde17 ;; \
+      arm64) narch=arm64; sha=1d72b6c0f94bed300f455af7a57c373b1b899cf6768c51176b336a200db5de31 ;; \
       *) echo "unsupported arch: $arch" >&2; exit 1 ;; \
     esac; \
     curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-${narch}.tar.xz" -o /tmp/node.tar.xz; \
@@ -296,13 +296,13 @@ RUN set -eux; \
 # newer one. That would fetch and run an unpinned toolchain, and in a box it would stall
 # against the firewall anyway. A go.mod newer than this pin fails loudly; bump the pin.
 # GOFLAGS=-modcacherw: the module cache (under $HOME/go) is writable, so `rm -rf` works.
-ARG GO_VERSION=1.27.4
+ARG GO_VERSION=1.27.5
 RUN set -eux; \
     if ! airlock-group go; then exit 0; fi; \
     arch="$(dpkg --print-architecture)"; \
     case "$arch" in \
-      amd64) sha=7226736c2339719cda28fbf3a54d71aa63bcefe376e98cef00034268dab24840 ;; \
-      arm64) sha=3392582988a273a87ab5043ee1b2c9c17a2c3c00580bf9326c47a2e0aaaeac92 ;; \
+      amd64) sha=174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91 ;; \
+      arm64) sha=6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb ;; \
       *) echo "unsupported arch: $arch" >&2; exit 1 ;; \
     esac; \
     curl -fsSL "https://go.dev/dl/go${GO_VERSION}.linux-${arch}.tar.gz" -o /tmp/go.tgz; \
@@ -400,13 +400,13 @@ ENV CHECKPOINT_DISABLE=1
 
 # observability group: vector, the musl static build, so the binary carries its own libc and stays
 # decoupled from the Debian base.
-ARG VECTOR_VERSION=0.62.0
+ARG VECTOR_VERSION=0.63.0
 RUN set -eux; \
     if ! airlock-group observability; then exit 0; fi; \
     arch="$(dpkg --print-architecture)"; \
     case "$arch" in \
-      amd64) varch=x86_64;  sha=41fd728f007bbac1f5d12e9fcea569879d1fb8819f3b55f62c54173b3bc0a6f9 ;; \
-      arm64) varch=aarch64; sha=88e7ad408362b8be4b38883422cedebe11cb3de92589320cfd5aeee6d8f381b9 ;; \
+      amd64) varch=x86_64;  sha=f69d412daca83eb4bd7bf561c92202b2ddf29123a8766412866a3d3a9a11f2cf ;; \
+      arm64) varch=aarch64; sha=aec0855c07d594639ffb658640e4ae0efe2fec3dbb9a402c495887f4eab0bd76 ;; \
       *) echo "unsupported arch: $arch" >&2; exit 1 ;; \
     esac; \
     curl -fsSL "https://github.com/vectordotdev/vector/releases/download/v${VECTOR_VERSION}/vector-${VECTOR_VERSION}-${varch}-unknown-linux-musl.tar.gz" -o /tmp/vector.tgz; \
@@ -423,19 +423,19 @@ RUN set -eux; \
 # validated against. vmutils: the tarball and each extracted binary against the release's
 # per-platform _checksums.txt; Alertmanager: the tarball against the release's
 # sha256sums.txt (upstream hashes no binary inside it).
-ARG VM_VERSION=1.157.0
+ARG VM_VERSION=1.158.0
 ARG ALERTMANAGER_VERSION=0.35.1
 RUN set -eux; \
     if ! airlock-group observability; then exit 0; fi; \
     arch="$(dpkg --print-architecture)"; \
     case "$arch" in \
-      amd64) vmsha=f797ecaa5045a8f8095a813a3b3e2ef697e4086affcc174547cf559768044862; \
-             vasha=21c0e5bbfdf4d9a85a7d4b42c78f4d103dd1df34eb7146272bdc225798321da5; \
-             vtsha=76a1914ebc5b9cabf2bdf27e33a520f5d5b6bd5e2c8cbf44f0803227aa2d6706; \
+      amd64) vmsha=1da7a2f0011b1ef80dce5b5fd58e5b1d9f864088802785ba63b7d92f950b5334; \
+             vasha=a24b9ba3a27d2db3f7f97613addfc10f95ae726d520e25e55e76490494032255; \
+             vtsha=41186f679888e6d30f2353640694c0deeef420d41fd937874add0955d9b92fd9; \
              amsha=626bb9ae4486e14044705a6d6a0394f2ad8e3bf40df918f18f15b3d3775aa069 ;; \
-      arm64) vmsha=7043d79387fef738c687d811553c4eb3bd3251e52b912141855265de2dcd27d8; \
-             vasha=8b765948591367597cd79e3dd44a9b4c79f0d477cde1e72901d3acb10446595a; \
-             vtsha=9d98b399c386c33d064e6ab8cfc7a9f179061733f36b99c40ea7419f0ef5f6ca; \
+      arm64) vmsha=f7f397cc13a1e7da64acf979ee78efd446d87ecc9a3988451317c3481c590b72; \
+             vasha=021a36c1b9b7812bb64297f1dbefc74b3ab502de0f495a46bfe4d2795b6344e1; \
+             vtsha=76ecb95c3e269234d4aa85b6eb762b899d91bbbb0ec1bc9c67d3ab9fa6f0a5cc; \
              amsha=780c75de6941bcb31f2663679d190c9b62a714f5de5fb1e449213b4240e1279c ;; \
       *) echo "unsupported arch: $arch" >&2; exit 1 ;; \
     esac; \
@@ -520,14 +520,14 @@ RUN set -eux; \
 # AllUsers module path: the box's $HOME is a fresh mount every session, so a
 # CurrentUser install would vanish. Baking it here is also what makes the linter
 # work with zero egress.
-ARG POWERSHELL_VERSION=7.7.0
+ARG POWERSHELL_VERSION=7.7.1
 ARG PSSCRIPTANALYZER_VERSION=1.25.0
 RUN set -eux; \
     if ! airlock-group powershell; then exit 0; fi; \
     arch="$(dpkg --print-architecture)"; \
     case "$arch" in \
-      amd64) parch=x64;   sha=c89d9c682d2c403dfe726f3df948e359675235a5bd6fab535776de69729ca0cb ;; \
-      arm64) parch=arm64; sha=e59c89776eaa59790d44b3edd14277435225ab08b6e7603763101b89de83d935 ;; \
+      amd64) parch=x64;   sha=a65a8c81e51dbc4d4f492c737b0a0c635444107748bfb470b04819932dde79eb ;; \
+      arm64) parch=arm64; sha=e406d329edfec0a7c14b97acfce69c58365a4c709c8b682f1b4f71c0988d8ea1 ;; \
       *) echo "unsupported arch: $arch" >&2; exit 1 ;; \
     esac; \
     curl -fsSL "https://github.com/PowerShell/PowerShell/releases/download/v${POWERSHELL_VERSION}/powershell-${POWERSHELL_VERSION}-linux-${parch}.tar.gz" -o /tmp/pwsh.tgz; \
@@ -687,18 +687,18 @@ RUN set -eux; \
 # `helm lint|template` on a local chart, `kubectl kustomize`, `sops filestatus`.
 # Pinned by version + sha256 per arch, same as the validators. drill is core (the apt
 # layer at the top).
-ARG KUBECTL_VERSION=1.37.3
-ARG HELM_VERSION=4.3.2
+ARG KUBECTL_VERSION=1.37.4
+ARG HELM_VERSION=4.3.3
 ARG SOPS_VERSION=3.13.3
 RUN set -eux; \
     if ! airlock-group kubernetes; then exit 0; fi; \
     arch="$(dpkg --print-architecture)"; \
     case "$arch" in \
-      amd64) kcsha=9a1b55af2795b25dd288dbef62387db9b5530087ab918d28c6ad067f2e3cb07c; \
-             hmsha=d1c0278d46beab79582d7e50f5b3dc206944ba8e577cde618513fd07daa53983; \
+      amd64) kcsha=dbb78632a3ce9f64c5dbe98bf4200d3063ef67f806745cdf95caf0e1497f4ca8; \
+             hmsha=6cdf79e68da335e67f615c89c9ff090ff4733dbfef5ee8fd5f93ffbdd7460656; \
              spsha=e5bec3346a873ae91d871550f3e698c1aad962aff462a080e40f25fde17fef6b ;; \
-      arm64) kcsha=da160b41491cc5c5e575d78bb665810fb900f70fad666d834094b24ec56d304f; \
-             hmsha=df31cb61680ef728f82c770e5280dd565617bee6b039d37e85c677288be4bbb0; \
+      arm64) kcsha=266da77a984d697e61062c7e37ddfee81b95804913ea7e564a9188a04784d871; \
+             hmsha=4df87b2eb63600185b960efb3eb16524e4cc50a0165555943639fae4ca462637; \
              spsha=53b0abacd38ef1b12a66d6c100956691b9cefce018d91f81e73ddf7438b94d77 ;; \
       *) echo "unsupported arch: $arch" >&2; exit 1 ;; \
     esac; \
