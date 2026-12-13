@@ -250,8 +250,8 @@ Each question goes through three steps:
 
 1. **Check.** Questions that look like they carry secrets, your internal names (listed in
    `agents.conf`) or encoded data (long random runs, or 80+ characters of tokens that don't read
-   as words: base32, hex or digits in chunks of any size, long numbers, non-ASCII letters,
-   punctuation runs, long lists of CVE or
+   as words: base32, hex or digits in chunks of any size, long numbers, more than 20 non-ASCII characters
+   beyond common typography, punctuation runs, long lists of CVE or
    GHSA ids; question and why share one budget) wait for you: `claude-agent web approve` or
    `reject`. This raises the cost, it doesn't close the channel: generic encodings still fit
    about 50-100 bytes per request, version strings, small numbers and one named digest about

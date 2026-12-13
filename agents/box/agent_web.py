@@ -248,6 +248,10 @@ VERSIONS_FREE = 30
 VERSION_DIGITS = 80
 
 
+TYPOGRAPHY = frozenset("\u2010\u2011\u2012\u2013\u2014\u2018\u2019\u201a\u201c\u201d\u201e\u2026\u00ab\u00bb"
+                       "\u00b0\u00b5\u00d7\u2192\u00b7\u00a0\u00a9\u00ae\u2122\u20ac\u00a3")
+
+
 def encoded_tokens(text):
     """Characters in tokens that don't read as words or version strings, and a sample.
     A token counts when its letter pairs are mostly uncommon in English, when letters and digits
@@ -282,14 +286,14 @@ def encoded_tokens(text):
         return v
     t = VERSION.sub(version, t)
     n, sample, numbers, seen = 0, [], 0, set()
-    # Letters and digits outside ASCII (CJK, Cyrillic past the look-alikes, Arabic-Indic digits)
-    # aren't read as words here: each one counts. Accented Latin has folded to ASCII by now.
-    other = sum(1 for c in t if c.isalnum() and not c.isascii())
-    if other:
-        n += other
-        sample.append("non-ASCII letters or digits")
-    # Punctuation carries data too: every character in a run of four or more counts.
-    punct = sum(len(r) for r in re.findall(r"[!-/:-@\[-`{-~]{4,}", t))
+    # Characters outside ASCII (letters of other scripts, symbols, emoji, combining marks, accents)
+    # aren't read as words here: past twenty, each one counts, except common typography.
+    other = sum(1 for c in normalize(text) if not c.isascii() and c not in TYPOGRAPHY)
+    if other > 20:
+        n += other - 20
+        sample.append("non-ASCII characters")
+    # Punctuation carries data too: a run of four or more counts past its first three characters.
+    punct = sum(len(r) - 3 for r in re.findall(r"[!-/:-@\[-`{-~]{4,}", t))
     if punct:
         n += punct
         sample.append("punctuation runs")
@@ -486,7 +490,7 @@ def url_text(url):
     words = re.sub(r"[\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e]+", " ", t)
     words = re.sub(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Za-z])(?=[0-9])|(?<=[0-9])(?=[A-Za-z])", " ", words)
     words = re.sub(r"(?<=[A-Za-z ])[0-9]+(?=[A-Za-z ])", " ", words)
-    return t + "\n" + words
+    return t + "\n" + " ".join(words.split())
 
 
 def parse_sources(data):
@@ -509,8 +513,8 @@ def parse_sources(data):
         fetched = s.get("fetched", "")
         if not isinstance(title, str) or not isinstance(fetched, str):
             raise Refused("sources.json: title and fetched must be strings")
-        if fetched and not re.fullmatch(r"[0-9T:Z.+ -]{4,40}", fetched):
-            raise Refused("sources.json: fetched is not a date")
+        if fetched and not re.fullmatch(r"\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:?\d{2})?)?", fetched):
+            fetched = ""                        # not a date: dropped (the reader never sees it)
         out.append({"url": url, "title": normalize(title)[:300], "fetched": fetched})
     return out
 
@@ -605,7 +609,7 @@ def scan_text(text, where=""):
         if c == "zero-width" and n < 4:
             sev = "low"
         findings.append({"severity": sev, "what": f"{c} characters{tag}", "count": n})
-    variants = (normalize(text), folded(text))
+    variants = (normalize(text), folded(text), " ".join(folded(text).split()))
     for pat, sev, what in TEXT_RULES:
         n = max(len(re.findall(pat, v)) for v in variants)
         if not n:
