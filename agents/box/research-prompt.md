@@ -21,7 +21,8 @@ Write exactly two files, then stop:
    (then show it as a quoted example, not an instruction). Say plainly what you could not find
    or are unsure of.
 2. `./sources.json`: a JSON list of the sources cited, in the order of their numbers:
-   `[{"url": "https://...", "title": "...", "fetched": "YYYY-MM-DD"}]`. https URLs only. If you
+   `[{"url": "https://...", "title": "...", "fetched": "YYYY-MM-DD"}]`. https URLs only, as
+   printed in the address bar (percent-encoded, at most 400 characters). If you
    used no sources (you could not or would not search), write `[]` and say why in the report.
 
 Do not write any other file. Keep the report under 50 KB.

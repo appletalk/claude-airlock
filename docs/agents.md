@@ -248,11 +248,16 @@ so a wait never blocks the session. `--wait` is in minutes, 0 to 60; a larger va
 
 Each question goes through three steps:
 
-1. **Check.** Questions that look like they carry secrets or your internal names (listed in
-   `agents.conf`) wait for you: `claude-agent web approve` or `reject`.
+1. **Check.** Questions that look like they carry secrets, your internal names (listed in
+   `agents.conf`) or encoded data (long random runs, or 80+ characters of tokens that don't read
+   as words: base32, hex or digits in chunks) wait for you: `claude-agent web approve` or
+   `reject`. Data spelled as ordinary words can't be told from a question; the check raises the
+   cost, it doesn't close the channel.
 2. **Research.** A fresh box with web access only writes a report.
-3. **Gate.** A scanner and a second Claude with no tools read the report. Anything suspicious is
-   held for you: `claude-agent web show` and `release`.
+3. **Gate.** A scanner and a second Claude with no tools read the report and its sources (titles
+   and URLs; a URL must be printable ASCII of at most 400 characters, other characters are
+   percent-encoded). The answer prints the sources inside the report's fence. Anything
+   suspicious is held for you: `claude-agent web show` and `release`.
 
 `claude-agent web` alone opens a research chat for you. Keeping up with the queue:
 
