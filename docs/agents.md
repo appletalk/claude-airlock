@@ -255,7 +255,9 @@ Each question goes through three steps:
    GHSA ids; question and why share one budget) wait for you: `claude-agent web approve` or
    `reject`. This raises the cost, it doesn't close the channel: generic encodings still fit
    about 50-100 bytes per request, version strings, small numbers and one named digest about
-   100 more, and a code built from common letters or syllables about 1-1.3 KB.
+   100 more, capitals and spacing about 200 more, and a code built from common letters or
+   syllables about 1-1.3 KB. A pasted error message of 100+ characters in another script is
+   held too; approve it.
 2. **Research.** A fresh box with web access only writes a report.
 3. **Gate.** A scanner and a second Claude with no tools read the report and its sources (titles
    and URLs; a URL must be printable ASCII of at most 400 characters, other characters are

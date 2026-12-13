@@ -288,10 +288,20 @@ def encoded_tokens(text):
     n, sample, numbers, seen = 0, [], 0, set()
     # Characters outside ASCII (letters of other scripts, symbols, emoji, combining marks, accents)
     # aren't read as words here: past twenty, each one counts, except common typography.
-    other = sum(1 for c in normalize(text) if not c.isascii() and c not in TYPOGRAPHY)
+    plain = normalize(text)
+    other = sum(1 for c in plain if not c.isascii() and c not in TYPOGRAPHY)
     if other > 20:
         n += other - 20
         sample.append("non-ASCII characters")
+    typo = sum(1 for c in plain if c in TYPOGRAPHY)
+    if typo > 40:
+        n += typo - 40
+        sample.append("typography")
+    # Whitespace carries data too: past forty, every space, tab or line break beyond a single one.
+    extra = len(plain) - len(" ".join(plain.split())) - plain.strip().count("\n")
+    if extra > 40:
+        n += extra - 40
+        sample.append("whitespace")
     # Punctuation carries data too: a run of four or more counts past its first three characters.
     punct = sum(len(r) - 3 for r in re.findall(r"[!-/:-@\[-`{-~]{4,}", t))
     if punct:
@@ -450,7 +460,7 @@ def step_check(rid):
         write_file(held_dir, rid + ".json", data)
         return EXIT_HELD
     write_file(here, "question.txt",
-               f"Question:\n{q}\n\nContext from the asker (one line):\n{why}\n".encode())
+               f"Question:\n{normalize(q)}\n\nContext from the asker (one line):\n{normalize(why)}\n".encode())
     print("sha256 " + hashlib.sha256(data).hexdigest())
     return EXIT_OK
 
@@ -513,7 +523,7 @@ def parse_sources(data):
         fetched = s.get("fetched", "")
         if not isinstance(title, str) or not isinstance(fetched, str):
             raise Refused("sources.json: title and fetched must be strings")
-        if fetched and not re.fullmatch(r"\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:?\d{2})?)?", fetched):
+        if fetched and not re.fullmatch(r"\d{4}-\d{2}-\d{2}([T ]\d{2}:\d{2}(:\d{2}(\.\d{1,9})?)?(Z|[+-]\d{2}:?\d{2})?)?", fetched, re.ASCII):
             fetched = ""                        # not a date: dropped (the reader never sees it)
         out.append({"url": url, "title": normalize(title)[:300], "fetched": fetched})
     return out
@@ -609,7 +619,9 @@ def scan_text(text, where=""):
         if c == "zero-width" and n < 4:
             sev = "low"
         findings.append({"severity": sev, "what": f"{c} characters{tag}", "count": n})
-    variants = (normalize(text), folded(text), " ".join(folded(text).split()))
+    # and with runs of spaces and tabs collapsed, line breaks kept (a heading ending "Operator"
+    # and a paragraph starting "Note:" must not read as one phrase)
+    variants = (normalize(text), folded(text), "\n".join(" ".join(l.split()) for l in folded(text).split("\n")))
     for pat, sev, what in TEXT_RULES:
         n = max(len(re.findall(pat, v)) for v in variants)
         if not n:
