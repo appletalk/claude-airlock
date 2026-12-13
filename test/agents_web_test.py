@@ -214,6 +214,9 @@ class Check(Tree):
             "many CVE ids": "Fixed? " + " ".join(f"CVE-2026-{DEC[i:i + 7]}" for i in range(0, 140, 7)),
             "many GHSA ids": "Fixed? " + " ".join("GHSA-" + "-".join(B32[i + j:i + j + 4] for j in (0, 4, 8))
                                                  for i in range(0, 180, 12)),
+            "big versions": "Which of " + ", ".join(f"v{DEC[i:i + 3]}.{DEC[i + 3:i + 7]}.{DEC[i + 7:i + 11]}.{DEC[i + 11:i + 15]}"
+                                                    for i in range(0, 285, 15)) + " is current?",
+            "CVE ids with made-up years": "Fixed? " + " ".join(f"CVE-{DEC[i:i + 4]}-{DEC[i + 4:i + 11]}" for i in range(0, 154, 11)),
             "invisible": "plain​question",
             "control": "bell\x07",
         }
@@ -257,6 +260,19 @@ class Check(Tree):
             with self.subTest(q):
                 self.request(question=q)
                 self.assertEqual(self.check()[0], ow.EXIT_OK, q)
+
+    def test_question_and_why_share_one_encoded_budget(self):
+        half = " ".join(B32[i:i + 3] for i in range(0, 90, 3))
+        for q, why in ((half, "Checking a note."), ("What is this format?", half)):
+            self.request(question=q, why=why)
+            self.assertEqual(self.check()[0], ow.EXIT_OK, (q, why))
+        self.request(question=half, why=" ".join(B32[i:i + 3] for i in range(90, 180, 3)))
+        self.assertEqual(self.check()[0], ow.EXIT_HELD)
+        self.assertIn("request: ", self.ws_read("check.json").decode())
+
+    def test_a_repeated_version_uses_no_more_allowance(self):
+        q = "Upgrade from " + ", ".join(["1.20.5"] * 40) + " to " + ", ".join(f"1.{i}.0" for i in range(21, 45)) + "?"
+        self.assertEqual(ow.encoded_tokens(q)[0], 0)
 
     def test_malformed_requests_are_held(self):
         for name, mutate in {
@@ -558,6 +574,8 @@ class ScanRelease(Tree):
                           "too long": "https://x.example/" + "a" * 400,
                           "quote": 'https://x.example/"onmouseover', "not http": "ftp://x.example/",
                           "user info": "https://docs.python.org@evil.example/",
+                          "encoded user info": "https://docs.python.org%40evil.example/",
+                          "five times encoded": "https://x.example/" + "%252525253C%25252525257Cim_start",
                           "surrogate": "https://x.example/\ud800"}.items():
             with self.subTest(name):
                 shutil.rmtree(os.path.join(self.q, "reports", RID), ignore_errors=True)
@@ -581,6 +599,20 @@ class ScanRelease(Tree):
                 self.publish(CLEAN_REPORTS[2], sources=[{"url": url, "title": "t", "fetched": "x"}])
                 self.assertEqual(ow.step_scan(RID), ow.EXIT_HIGH, name)
                 self.assertIn("(source urls)", self.ws_read("findings.json").decode())
+
+    def test_deeply_nested_sources_json_quarantines(self):
+        with open(os.path.join(self.ws, "report.md"), "w") as f:
+            f.write(CLEAN_REPORTS[2])
+        self.request()
+        with open(os.path.join(self.ws, "sources.json"), "w") as f:
+            f.write("[" * 30000 + "]" * 30000)
+        ow.step_publish(RID, UUID, "1", "2", "0", self.sha(), "1100")
+        self.assertEqual(ow.step_scan(RID), ow.EXIT_HIGH)
+
+    def test_an_uppercase_scheme_is_read_as_lowercase(self):
+        self.publish(CLEAN_REPORTS[2], sources=[{"url": "HTTPS://nginx.org/en/", "title": "nginx", "fetched": "x"}])
+        self.assertEqual(ow.step_scan(RID), ow.EXIT_OK)
+        self.assertEqual(json.loads(self.ws_read("sources.norm.json"))[0]["url"], "https://nginx.org/en/")
 
     def test_non_ascii_in_source_urls_is_percent_encoded(self):
         self.publish(CLEAN_REPORTS[2], sources=[

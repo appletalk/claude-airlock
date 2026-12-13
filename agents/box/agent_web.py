@@ -238,19 +238,21 @@ fl iz ok nl my gl aw ju oa eq sy sl ps jo lf nv je nk kn gs dy hy ze ks xt bs ik
 oy ws lv""".split())
 # Identifiers that are random by design and named by their scheme: the first three in a question
 # aren't the asker's data (a long list of them could be).
-NAMED_IDS = re.compile(r"(?i)\bCVE-\d{4}-\d{4,7}\b|\bGHSA(-[0-9a-z]{4}){3}\b")
+NAMED_IDS = re.compile(r"(?i)\bCVE-(199\d|20[0-3]\d)-\d{4,7}\b|\bGHSA(-[0-9a-z]{4}){3}\b")
 # One digest or commit named as such (a typed lookup, as the long-hex rule allows).
 NAMED_DIGEST = re.compile(r"(?i)(sha256:|sha1:|commit\s+|digest\s+)([0-9a-f]{40}|[0-9a-f]{64})\b")
-# A version or date (1.35, v3.7.15, 2026.11.05, 2026-12-08, 2.93-r4): the first fifteen distinct
-# ones are free, the rest count as digits.
-VERSION = re.compile(r"(?<![\w.])v?\d{1,4}(?:[.-]\d{1,4}){1,3}(?:-r\d{1,2})?(?!\w|\.\d)")
+# A version or date (1.35, v3.7.15, 2026.11.05, 2026-12-08, 2.93-r4; a four-digit first part only
+# as a year): the first 30 distinct ones are free up to 80 digits in all, the rest count as digits.
+VERSION = re.compile(r"(?<![\w.])v?(?:\d{1,3}|19\d\d|20\d\d)(?:[.-]\d{1,4}){1,3}(?:-r\d{1,2})?(?!\w|\.\d)")
+VERSIONS_FREE = 30
+VERSION_DIGITS = 80
 
 
 def encoded_tokens(text):
     """Characters in tokens that don't read as words or version strings, and a sample.
     A token counts when its letter pairs are mostly uncommon in English, when letters and digits
     alternate more than once (or once in a token of three characters or fewer), for each run of
-    five or more digits in it, and, past the first twelve, for every short number. Tokens of five
+    five or more digits in it, and, past the first twenty, for every short number. Tokens of five
     or more characters count once (a repeated name carries nothing new); shorter ones count at
     each use, since data cut into short pieces repeats them."""
     t = folded(text)
@@ -265,12 +267,16 @@ def encoded_tokens(text):
         return sub
     t = NAMED_IDS.sub(free("ids"), t)
     t = NAMED_DIGEST.sub(lambda m: free("digest", m.group(1))(m), t)
-    versions = []
+    versions = set()
 
     def version(m):
         v = m.group(0)
-        if v in versions or len(versions) < 15:
-            versions.append(v)
+        digits = sum(c.isdigit() for c in v)
+        if v in versions:
+            return " "
+        if len(versions) < VERSIONS_FREE and budget.setdefault("version digits", VERSION_DIGITS) >= digits:
+            budget["version digits"] -= digits
+            versions.add(v)
             return " "
         return v
     t = VERSION.sub(version, t)
@@ -291,12 +297,20 @@ def encoded_tokens(text):
             add = max(add, len(tok))
         if tok.isdigit() and len(tok) <= 4:
             numbers += 1
-            if numbers > 12:
+            if numbers > 20:
                 add += len(tok)
         if add:
             n += add
             sample.append(tok)
     return n, sample
+
+
+def encoded_findings(text):
+    """The encoded-data check over a whole request (question and why together: one budget)."""
+    n, sample = encoded_tokens(text)
+    if n >= ENCODED_MAX:
+        return [f"request: {n} characters of encoded-looking tokens (e.g. {', '.join(x[:24] for x in sample[:3])})"]
+    return []
 
 
 def question_findings(text, field):
@@ -314,12 +328,7 @@ def question_findings(text, field):
                and entropy(p) > 3.8 for p in run.split("/")):
             f.append(f"{field}: random-looking run (encoded data or a key)")
             break
-    n, sample = encoded_tokens(text)
-    if n >= ENCODED_MAX:
-        f.append(f"{field}: {n} characters of encoded-looking tokens (e.g. {', '.join(x[:24] for x in sample[:3])})")
-    # Long hex is data the agent could be smuggling out, except a digest or commit asked about by name
-    # (typed lookups: "which tag is sha256:...").
-    # Exception: one digest or commit named as such, exactly 40 or 64 hex digits (a typed lookup,
+    # Long hex is data the agent could be smuggling out. Exception: one digest or commit named as such, exactly 40 or 64 hex digits (a typed lookup,
     # "which tag is sha256:..."); any other run, or a second one, is data.
     named = 0
     for m in re.finditer(r"\b[0-9a-fA-F]{32,}\b", text):
@@ -366,7 +375,7 @@ def parse_request(data, rid):
     text = utf8(data, "request")
     try:
         req = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):
         raise Refused("request: not JSON")
     if not isinstance(req, dict):
         raise Refused("request: not a JSON object")
@@ -396,7 +405,7 @@ def step_check(rid):
     held_dir = open_dir(os.path.join(QUEUE, "held"))
     try:
         q, why = parse_request(data, rid)
-        findings = question_findings(q, "question") + question_findings(why, "why")
+        findings = question_findings(q, "question") + question_findings(why, "why") + encoded_findings(q + "\n" + why)
     except Refused as e:
         findings = [str(e)]
         q = why = None
@@ -439,10 +448,12 @@ def clean_url(url):
     if any(ord(c) < 0x20 or 0x7f <= ord(c) <= 0x9f or 0xd800 <= ord(c) <= 0xdfff for c in url):
         raise Refused("sources.json: a url with a control or surrogate character")
     url = urllib.parse.quote(url, safe="".join(map(chr, range(0x21, 0x7f))))
+    url = re.sub(r"\A(?i:https?)(?=://)", lambda m: m.group(0).lower(), url)
     if len(url) > SOURCE_URL_MAX or not re.fullmatch(r"https?://[^<>\"'`\\]+", url):
         raise Refused(f"sources.json: a url that is not a plain http(s) URL of at most {SOURCE_URL_MAX} characters")
-    if "@" in re.match(r"https?://([^/?#]*)", url).group(1):
-        raise Refused("sources.json: a url with user info (it shows another host first)")
+    authority = re.match(r"https?://([^/?#]*)", url).group(1)
+    if "@" in authority or "%" in authority:
+        raise Refused("sources.json: a url with user info or an encoded host (it can show another host first)")
     return url
 
 
@@ -457,6 +468,9 @@ def url_text(url):
         if u == t:
             break
         t = u
+    else:
+        if html.unescape(urllib.parse.unquote(t)) != t:
+            raise Refused("sources.json: a url encoded more than four times over")
     words = re.sub(r"[\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e]+", " ", t)
     words = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", words)
     return t + "\n" + words
@@ -467,7 +481,7 @@ def parse_sources(data):
     the scanner reports it to the reader); Refused otherwise."""
     try:
         src = json.loads(utf8(data, "sources.json"))
-    except ValueError:
+    except (ValueError, RecursionError):
         raise Refused("sources.json: not JSON")
     if not isinstance(src, list):
         raise Refused("sources.json: not a list")
