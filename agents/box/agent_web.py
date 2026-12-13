@@ -273,7 +273,8 @@ def encoded_tokens(text):
         v = m.group(0)
         digits = sum(c.isdigit() for c in v)
         if v in versions:
-            return " "
+            budget["repeats"] = budget.get("repeats", 0) + 1
+            return " " if budget["repeats"] <= 30 else v
         if len(versions) < VERSIONS_FREE and budget.setdefault("version digits", VERSION_DIGITS) >= digits:
             budget["version digits"] -= digits
             versions.add(v)
@@ -281,6 +282,17 @@ def encoded_tokens(text):
         return v
     t = VERSION.sub(version, t)
     n, sample, numbers, seen = 0, [], 0, set()
+    # Letters and digits outside ASCII (CJK, Cyrillic past the look-alikes, Arabic-Indic digits)
+    # aren't read as words here: each one counts. Accented Latin has folded to ASCII by now.
+    other = sum(1 for c in t if c.isalnum() and not c.isascii())
+    if other:
+        n += other
+        sample.append("non-ASCII letters or digits")
+    # Punctuation carries data too: every character in a run of four or more counts.
+    punct = sum(len(r) for r in re.findall(r"[!-/:-@\[-`{-~]{4,}", t))
+    if punct:
+        n += punct
+        sample.append("punctuation runs")
     for tok in re.findall(r"[a-z0-9]+", t.lower()):
         if len(tok) >= 5:
             if tok in seen:
@@ -472,7 +484,8 @@ def url_text(url):
         if html.unescape(urllib.parse.unquote(t)) != t:
             raise Refused("sources.json: a url encoded more than four times over")
     words = re.sub(r"[\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e]+", " ", t)
-    words = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", words)
+    words = re.sub(r"(?<=[a-z])(?=[A-Z])|(?<=[A-Za-z])(?=[0-9])|(?<=[0-9])(?=[A-Za-z])", " ", words)
+    words = re.sub(r"(?<=[A-Za-z ])[0-9]+(?=[A-Za-z ])", " ", words)
     return t + "\n" + words
 
 
@@ -496,7 +509,9 @@ def parse_sources(data):
         fetched = s.get("fetched", "")
         if not isinstance(title, str) or not isinstance(fetched, str):
             raise Refused("sources.json: title and fetched must be strings")
-        out.append({"url": url, "title": normalize(title)[:300], "fetched": normalize(fetched)[:40]})
+        if fetched and not re.fullmatch(r"[0-9T:Z.+ -]{4,40}", fetched):
+            raise Refused("sources.json: fetched is not a date")
+        out.append({"url": url, "title": normalize(title)[:300], "fetched": fetched})
     return out
 
 
