@@ -250,9 +250,10 @@ Each question goes through three steps:
 
 1. **Check.** Questions that look like they carry secrets, your internal names (listed in
    `agents.conf`) or encoded data (long random runs, or 80+ characters of tokens that don't read
-   as words: base32, hex or digits in chunks) wait for you: `claude-agent web approve` or
-   `reject`. Data spelled as ordinary words can't be told from a question; the check raises the
-   cost, it doesn't close the channel.
+   as words: base32, hex or digits in chunks of any size, long numbers, long lists of CVE or
+   GHSA ids) wait for you: `claude-agent web approve` or `reject`. This raises the cost, it
+   doesn't close the channel: generic encodings still fit about 60-100 bytes in a question, and
+   a code spelled as pronounceable syllables or words about 400 bytes.
 2. **Research.** A fresh box with web access only writes a report.
 3. **Gate.** A scanner and a second Claude with no tools read the report and its sources (titles
    and URLs; a URL must be printable ASCII of at most 400 characters, other characters are

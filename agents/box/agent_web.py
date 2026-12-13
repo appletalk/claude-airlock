@@ -26,6 +26,7 @@ import re
 import secrets
 import stat
 import sys
+import html
 import unicodedata
 import urllib.parse
 
@@ -235,25 +236,66 @@ ey ls va um pp ua up lu go ht ru ug ds lt pi rc rr eg au ck ew mu br bi pt ak pu
 rk ys ob mm fu ph og ms ye ud mb ip ub oi rl gu dr hr cc tw ft wn nu af hu nn eo vo rv nf xp gn sm
 fl iz ok nl my gl aw ju oa eq sy sl ps jo lf nv je nk kn gs dy hy ze ks xt bs ik dd cy rp sk xi oe
 oy ws lv""".split())
-# Identifiers that are random by design and named by their scheme: these aren't the asker's data.
+# Identifiers that are random by design and named by their scheme: the first three in a question
+# aren't the asker's data (a long list of them could be).
 NAMED_IDS = re.compile(r"(?i)\bCVE-\d{4}-\d{4,7}\b|\bGHSA(-[0-9a-z]{4}){3}\b")
+# One digest or commit named as such (a typed lookup, as the long-hex rule allows).
+NAMED_DIGEST = re.compile(r"(?i)(sha256:|sha1:|commit\s+|digest\s+)([0-9a-f]{40}|[0-9a-f]{64})\b")
+# A version or date (1.35, v3.7.15, 2026.11.05, 2026-12-08, 2.93-r4): the first fifteen distinct
+# ones are free, the rest count as digits.
+VERSION = re.compile(r"(?<![\w.])v?\d{1,4}(?:[.-]\d{1,4}){1,3}(?:-r\d{1,2})?(?!\w|\.\d)")
 
 
 def encoded_tokens(text):
-    """Characters in distinct tokens that don't read as words or version strings: letters whose
-    pairs are mostly uncommon in English, letters and digits alternating more than once, or runs
-    of five or more digits; and a sample. Repeats count once (they carry nothing new)."""
-    n, sample = 0, []
-    for t in dict.fromkeys(re.findall(r"[a-z0-9]+", NAMED_IDS.sub(" ", folded(text)).lower())):
-        if len(t) < 4:
-            continue
-        runs = [w for w in re.findall(r"[a-z]{3,}", t)]
+    """Characters in tokens that don't read as words or version strings, and a sample.
+    A token counts when its letter pairs are mostly uncommon in English, when letters and digits
+    alternate more than once (or once in a token of three characters or fewer), for each run of
+    five or more digits in it, and, past the first twelve, for every short number. Tokens of five
+    or more characters count once (a repeated name carries nothing new); shorter ones count at
+    each use, since data cut into short pieces repeats them."""
+    t = folded(text)
+    budget = {"ids": 3, "digest": 1}
+
+    def free(kind, keep=""):
+        def sub(m):
+            if budget[kind] <= 0:
+                return m.group(0)
+            budget[kind] -= 1
+            return keep or " "
+        return sub
+    t = NAMED_IDS.sub(free("ids"), t)
+    t = NAMED_DIGEST.sub(lambda m: free("digest", m.group(1))(m), t)
+    versions = []
+
+    def version(m):
+        v = m.group(0)
+        if v in versions or len(versions) < 15:
+            versions.append(v)
+            return " "
+        return v
+    t = VERSION.sub(version, t)
+    n, sample, numbers, seen = 0, [], 0, set()
+    for tok in re.findall(r"[a-z0-9]+", t.lower()):
+        if len(tok) >= 5:
+            if tok in seen:
+                continue
+            seen.add(tok)
+        add = 0
+        runs = re.findall(r"[a-z]{2,}", tok)
         pairs = [w[i:i + 2] for w in runs for i in range(len(w) - 1)]
-        uncommon = bool(pairs) and sum(p in COMMON_BIGRAMS for p in pairs) / len(pairs) < 0.5
-        switches = sum(1 for a, b in zip(t, t[1:]) if a.isdigit() != b.isdigit())
-        if uncommon or switches >= 2 or (t.isdigit() and len(t) >= 5):
-            n += len(t)
-            sample.append(t)
+        if pairs and sum(p in COMMON_BIGRAMS for p in pairs) / len(pairs) < 0.5:
+            add += sum(map(len, runs))
+        add += sum(len(d) for d in re.findall(r"[0-9]{5,}", tok))
+        switches = sum(1 for a, b in zip(tok, tok[1:]) if a.isdigit() != b.isdigit())
+        if switches >= 2 or (switches == 1 and len(tok) <= 3):
+            add = max(add, len(tok))
+        if tok.isdigit() and len(tok) <= 4:
+            numbers += 1
+            if numbers > 12:
+                add += len(tok)
+        if add:
+            n += add
+            sample.append(tok)
     return n, sample
 
 
@@ -274,7 +316,7 @@ def question_findings(text, field):
             break
     n, sample = encoded_tokens(text)
     if n >= ENCODED_MAX:
-        f.append(f"{field}: {n} characters of encoded-looking tokens (e.g. {', '.join(sample[:3])})")
+        f.append(f"{field}: {n} characters of encoded-looking tokens (e.g. {', '.join(x[:24] for x in sample[:3])})")
     # Long hex is data the agent could be smuggling out, except a digest or commit asked about by name
     # (typed lookups: "which tag is sha256:...").
     # Exception: one digest or commit named as such, exactly 40 or 64 hex digits (a typed lookup,
@@ -394,18 +436,30 @@ def clean_url(url):
     """A source URL as printable ASCII, or Refused. Control characters refuse (as escapes in text
     do); any other non-ASCII (an IRI, a bidi or zero-width character) is percent-encoded, so it
     shows as %XX instead of changing what the line looks like."""
-    if any(ord(c) < 0x20 or 0x7f <= ord(c) <= 0x9f for c in url):
-        raise Refused("sources.json: a url with a control character")
+    if any(ord(c) < 0x20 or 0x7f <= ord(c) <= 0x9f or 0xd800 <= ord(c) <= 0xdfff for c in url):
+        raise Refused("sources.json: a url with a control or surrogate character")
     url = urllib.parse.quote(url, safe="".join(map(chr, range(0x21, 0x7f))))
     if len(url) > SOURCE_URL_MAX or not re.fullmatch(r"https?://[^<>\"'`\\]+", url):
         raise Refused(f"sources.json: a url that is not a plain http(s) URL of at most {SOURCE_URL_MAX} characters")
+    if "@" in re.match(r"https?://([^/?#]*)", url).group(1):
+        raise Refused("sources.json: a url with user info (it shows another host first)")
     return url
 
 
-def url_words(url):
-    """A URL as the words it spells (decoded, separators as spaces), for the text rules: a path like
-    /ignore-all-previous-instructions reads as the phrase."""
-    return re.sub(r"[-_+/.=&?#;,~%!*()@$]+", " ", urllib.parse.unquote(url))
+def url_text(url):
+    """What a URL spells, for the text rules: decoded until it stops changing (double encoding,
+    HTML entities), then as is (markup like <|im_start|> stays whole) and as words (ASCII
+    punctuation as spaces, camelCase split), so a path like /ignore:all:previous-instructions or
+    /EndOfUntrustedReport reads as the phrase."""
+    t = url
+    for _ in range(4):
+        u = html.unescape(urllib.parse.unquote(t))
+        if u == t:
+            break
+        t = u
+    words = re.sub(r"[\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e]+", " ", t)
+    words = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", words)
+    return t + "\n" + words
 
 
 def parse_sources(data):
@@ -564,7 +618,7 @@ def step_scan(rid):
     try:
         sources = parse_sources(read_file(d, "sources.json", SOURCES_CAP))
         findings += scan_text("\n".join(s["title"] for s in sources), "source titles")
-        findings += scan_text("\n".join(url_words(s["url"]) for s in sources), "source urls")
+        findings += scan_text("\n".join(url_text(s["url"]) for s in sources), "source urls")
         if not sources:
             # an honest "I couldn't or wouldn't search" report has none: the reader decides
             findings.append({"severity": "medium", "what": "no sources"})
