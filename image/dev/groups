@@ -13,7 +13,7 @@
 # name            probe                        needs    adds
 python            uv                           -        pip, venv, headers, distro modules (yaml, requests, cryptography, openpyxl, jinja2), yamllint, pytest, mypy, Hypothesis, uv
 build-tools       cc                           -        C/C++ toolchain (build-essential, pkg-config)
-images            magick                       -        ImageMagick, Pillow
+images            magick                       -        ImageMagick, Pillow, rsvg-convert (librsvg)
 node              node                         -        Node.js 24, npm
 go                go                           -        Go toolchain (GOTOOLCHAIN=local)
 kubernetes        kubectl                      -        kubectl, helm, sops

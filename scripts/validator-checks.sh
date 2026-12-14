@@ -218,7 +218,7 @@ expect_fail "a FAILING suite is reported as failed" bats bats/bad.bats
 # the host). Exit status alone is not enough -- a converter that exits
 # 0 having written garbage is exactly the failure that matters -- so each check also
 # asserts the PNG magic bytes of what was actually produced.
-hdr "image conversion (BMP -> PNG; ImageMagick, Pillow)" images
+hdr "image conversion (BMP/SVG -> PNG; ImageMagick, Pillow, rsvg-convert)" images
 # Asserting the OUTPUT's magic bytes, not just the exit status: a converter that
 # exits 0 having written garbage is the failure mode that matters here.
 # Invoked indirectly through expect_ok/expect_fail's "$@", which shellcheck cannot
@@ -229,6 +229,7 @@ hdr "image conversion (BMP -> PNG; ImageMagick, Pillow)" images
 {
 png_magic()     { [ "$(head -c4 "$1" | od -An -tx1 | tr -d ' \n')" = "89504e47" ]; }
 magick_to_png() { magick "$1" png:"$2" && png_magic "$2"; }
+rsvg_to_png()   { rsvg-convert -o "$2" "$1" && png_magic "$2"; }
 have_pil()      { python3 -c 'import PIL' 2>/dev/null; }
 pil_to_png()    { have_pil || return 127
                   python3 -c 'import sys
@@ -247,6 +248,8 @@ expect_fail "ImageMagick rejects a non-image"  magick_to_png image/not-an-image.
 expect_ok   "Pillow is importable"             python3 -c 'import PIL'
 expect_ok   "Pillow produces a real PNG"       pil_to_png image/sample.bmp out-pil.png
 expect_fail "Pillow rejects a non-image"       pil_open image/not-an-image.bmp
+expect_ok   "rsvg-convert renders an SVG to a real PNG"  rsvg_to_png image/sample.svg out-rsvg.png
+expect_fail "rsvg-convert rejects a non-SVG"  rsvg_to_png image/not-an-image.bmp out-rsvg-bad.png
 
 # Distro Python modules baked in so ad-hoc scripts work with minimal egress. Each check
 # exercises the compiled part, not just the package wrapper: the cryptography OpenSSL

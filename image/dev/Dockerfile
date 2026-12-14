@@ -207,6 +207,8 @@ RUN set -eu; \
 # build-tools: a C/C++ toolchain (native extensions, cgo, node-gyp).
 # images: ImageMagick and Pillow let an agent generate image fixtures and VERIFY what it
 # produced (real format, real dimensions) rather than trusting a file it just wrote.
+# librsvg2-bin adds rsvg-convert, a real SVG renderer (SVG -> PNG), so an agent can look
+# at a diagram it drew. ImageMagick's security policy is left as Debian ships it.
 # (`airlock paste` converts on the host, not in the box.)
 # github: gh. postgres: PostgreSQL server + client for DB-backed tests, present but NOT
 # running: it costs only disk until a project starts it with `airlock-pg-start`
@@ -223,7 +225,7 @@ RUN set -eux; \
     pk=""; \
     if airlock-group python; then pk="$pk python3-pip python3-venv python3-dev python-is-python3 python3-yaml yamllint python3-cryptography python3-requests python3-openpyxl python3-jinja2 python3-pytest mypy python3-hypothesis"; fi; \
     if airlock-group build-tools; then pk="$pk build-essential pkg-config"; fi; \
-    if airlock-group images; then pk="$pk imagemagick python3-pil"; fi; \
+    if airlock-group images; then pk="$pk imagemagick python3-pil librsvg2-bin"; fi; \
     if airlock-group github; then pk="$pk gh"; fi; \
     if airlock-group postgres; then pk="$pk postgresql postgresql-client"; fi; \
     if airlock-group envoy; then pk="$pk luajit"; fi; \

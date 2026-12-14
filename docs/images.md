@@ -34,7 +34,7 @@ with its pins and checks.
 | --- | --- | --- | --- |
 | `python` | pip, venv, headers, distro modules (yaml, requests, cryptography, openpyxl, jinja2), yamllint, pytest, mypy, Hypothesis, uv | | not measured |
 | `build-tools` | C/C++ toolchain (build-essential, pkg-config) | | not measured |
-| `images` | ImageMagick, Pillow | | not measured |
+| `images` | ImageMagick, Pillow, rsvg-convert (librsvg) | | not measured |
 | `node` | Node.js 24, npm | | 206 MB |
 | `go` | Go toolchain, `GOTOOLCHAIN=local` | | 257 MB |
 | `kubernetes` | kubectl, helm, sops | | 238 MB with `forgejo` |
@@ -98,7 +98,7 @@ provider downloads, no collection resolution, no plugin fetches. Syntax and lint
 | `bats` | shell test runner; this repo's `make test` |
 | `pytest` (`python3-pytest`), `mypy`, Hypothesis (`python3-hypothesis`), `uv` / `uvx` | Python test runner, type checker (Debian's mypy, compiled), property-based testing under pytest, and project tool. A suite that needs only the image's Python and distro modules runs offline; `uv sync` / `uv run` with dependencies needs PyPI (`egress =`). `UV_PYTHON_DOWNLOADS=never`: uv uses the image's Python 3.13 and never downloads another |
 | Python wheel sets, `/opt/python-wheels/<set>` | wheels (not installed) for libraries a project cannot fetch without PyPI; see [optional groups](#optional-groups) |
-| `magick` (ImageMagick), Pillow (`python3-pil`) | image conversion and inspection, to make and verify images (`airlock paste` converts on the host) |
+| `magick` (ImageMagick), Pillow (`python3-pil`), `rsvg-convert` (`librsvg2-bin`) | image conversion and inspection, to make and verify images, and SVG rendering to PNG (`airlock paste` converts on the host) |
 
 **Deliberately out of scope**, because they need the network and would otherwise degrade to
 a no-op in a box: `terraform init` / `validate`, `tflint --init` (external rulesets),

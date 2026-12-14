@@ -47,8 +47,8 @@ guidance.
   (PowerShell 7, `Invoke-ScriptAnalyzer`; for Windows PowerShell 5.1, its
   `PSUseCompatibleSyntax` and `PSUseCompatibleCommands` against
   `win-48_x64_10.0.17763.0_5.1.17763.316_x64_4.0.30319.42000_framework`), `kubernetes`
-  (kubectl, helm, sops), `github` (gh), `forgejo` (gt, fj), `images` (`magick` and Pillow, to
-  verify an image you made), `build-tools` (cc), `ssh` (`ssh-keygen`, `ssh -G`; no keys). If a
+  (kubectl, helm, sops), `github` (gh), `forgejo` (gt, fj), `images` (`magick`, Pillow and
+  `rsvg-convert`, to verify an image you made or render an SVG), `build-tools` (cc), `ssh` (`ssh-keygen`, `ssh -G`; no keys). If a
   project pins another version, flag it rather than force it. Offline linters for config:
   `promtool check`/`test rules`, `vector validate --no-environment`, `vmalert -dryRun`,
   `vmalert-tool unittest` and `amtool check-config` (`observability`), `terraform fmt -check`
