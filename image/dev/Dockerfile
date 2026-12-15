@@ -466,13 +466,13 @@ RUN set -eux; \
 # Note the size: this is a ~450MB binary (every component plus the embedded UI are
 # linked in, and Go binaries don't strip usefully). It is the single largest tool
 # in the image -- roughly promtool + terraform + vector combined.
-ARG ALLOY_VERSION=1.22.0
+ARG ALLOY_VERSION=1.23.0
 RUN set -eux; \
     if ! airlock-group alloy; then exit 0; fi; \
     arch="$(dpkg --print-architecture)"; \
     case "$arch" in \
-      amd64) sha=62d177feb18c9b6ffd636c8273aa82a6afc75a507d096ff951749df23c3176f9 ;; \
-      arm64) sha=cc2c4d7bc25d3ef7df8c95395759879ba4eb0d016db068c07dcb7aa88f436ad3 ;; \
+      amd64) sha=4f29754be839b01d336fc5cc1432a78f8e8c1dc6b827cc92d9f5adfcea5a7863 ;; \
+      arm64) sha=82e611a85d32abc4976975c536e86ed9b0130d37474c760bb403f3122f039aeb ;; \
       *) echo "unsupported arch: $arch" >&2; exit 1 ;; \
     esac; \
     curl -fsSL "https://github.com/grafana/alloy/releases/download/v${ALLOY_VERSION}/alloy-linux-${arch}.zip" -o /tmp/alloy.zip; \
