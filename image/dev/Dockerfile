@@ -402,13 +402,13 @@ ENV CHECKPOINT_DISABLE=1
 
 # observability group: vector, the musl static build, so the binary carries its own libc and stays
 # decoupled from the Debian base.
-ARG VECTOR_VERSION=0.63.0
+ARG VECTOR_VERSION=0.64.0
 RUN set -eux; \
     if ! airlock-group observability; then exit 0; fi; \
     arch="$(dpkg --print-architecture)"; \
     case "$arch" in \
-      amd64) varch=x86_64;  sha=f69d412daca83eb4bd7bf561c92202b2ddf29123a8766412866a3d3a9a11f2cf ;; \
-      arm64) varch=aarch64; sha=aec0855c07d594639ffb658640e4ae0efe2fec3dbb9a402c495887f4eab0bd76 ;; \
+      amd64) varch=x86_64;  sha=1f686cb0a3765cf1603e6520805b8101760307a21d0fe5acc503777e8fda57a3 ;; \
+      arm64) varch=aarch64; sha=3be6f8185d735d74013403620b11c8abc1af2fa7c7ebf0da4081dc2438922982 ;; \
       *) echo "unsupported arch: $arch" >&2; exit 1 ;; \
     esac; \
     curl -fsSL "https://github.com/vectordotdev/vector/releases/download/v${VECTOR_VERSION}/vector-${VECTOR_VERSION}-${varch}-unknown-linux-musl.tar.gz" -o /tmp/vector.tgz; \
