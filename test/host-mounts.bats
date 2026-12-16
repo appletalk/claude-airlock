@@ -115,6 +115,79 @@ STUB
   printf 'not json\n' > "$f"; stops "not a JSON object"
 }
 
+@test "AIRLOCK_SETTINGS: a root-owned JSON object reaches the session through --settings, instead of the account's own file" {
+  p="$(mkproj hs)"
+  # the per-session copy lives only while the box runs: the stub engine snapshots it
+  SNAP="$T/snap"
+  for e in podman docker; do
+    mv "$STUBBIN/$e" "$STUBBIN/$e.orig"
+    printf '#!/usr/bin/env bash\nfor a in "$@"; do case "$a" in *:/etc/airlock-box/settings.json:ro) cp "${a%%%%:*}" %q ;; esac; done\nexec %q "$@"\n' \
+      "$SNAP" "$STUBBIN/$e.orig" > "$STUBBIN/$e"
+    chmod +x "$STUBBIN/$e"
+  done
+  claude_argv() { engine_args | sed -n '/^claude$/,$p' | sed '1d'; }
+  echo '{"theme":"light"}' > "$AIRLOCK_HOME/.config/claude-airlock/settings.json"
+  f="$T/settings.json"; printf '{"autoCompactWindow":1000000}\n' > "$f"
+  printf '0 %s\n' "$f" >> "$FO"; printf '644 %s\n' "$f" >> "$FM"
+  printf 'AIRLOCK_SETTINGS=%s\n' "$f" > "$CFG"
+  _launch "$p" >/dev/null 2>&1 || true
+  [ "$(claude_argv | grep -A1 -x -- --settings | tail -1)" = /etc/airlock-box/settings.json ] || { engine_args; false; }
+  [ "$(jq -c . "$SNAP")" = '{"autoCompactWindow":1000000}' ]
+  # from the environment too (a host-side script), with the config silent
+  : > "$CFG"; : > "$ENGINE_ARGS_FILE"; rm -f "$SNAP"
+  AIRLOCK_SETTINGS="$f" _launch "$p" >/dev/null 2>&1 || true
+  [ "$(jq -c . "$SNAP")" = '{"autoCompactWindow":1000000}' ]
+  # both set: the config's value wins
+  g="$T/other.json"; printf '{"theme":"dark"}\n' > "$g"; printf '0 %s\n' "$g" >> "$FO"; printf '644 %s\n' "$g" >> "$FM"
+  printf 'AIRLOCK_SETTINGS=%s\n' "$g" > "$CFG"; : > "$ENGINE_ARGS_FILE"; rm -f "$SNAP"
+  AIRLOCK_SETTINGS="$f" _launch "$p" >/dev/null 2>&1 || true
+  [ "$(jq -c . "$SNAP")" = '{"theme":"dark"}' ]
+  : > "$CFG"
+  # unset: the account's own file, as before
+  : > "$ENGINE_ARGS_FILE"; rm -f "$SNAP"
+  _launch "$p" >/dev/null 2>&1 || true
+  [ "$(jq -c . "$SNAP")" = '{"theme":"light"}' ]
+}
+
+@test "AIRLOCK_SETTINGS refused (the launch stops): missing, not root's, writable by others, too big, not a JSON object; never from .airlock/config" {
+  p="$(mkproj hsref)"
+  f="$T/hs.json"; printf '{"a":1}\n' > "$f"
+  stops() {  # stops <message part>
+    printf 'AIRLOCK_SETTINGS=%s\n' "${HS:-$f}" > "$CFG"
+    : > "$ENGINE_ARGS_FILE"; run _launch "$p"
+    [[ "$output" == *"$1"* ]] || { echo "no '$1': $output"; return 1; }
+    if engine_args | grep -q '^ENGINE_INVOKED='; then echo "launched anyway"; return 1; fi
+  }
+  where="must be a file root owns, in a tree only root may write"
+  HS="$T/none.json" stops "does not exist"
+  printf '644 %s\n' "$f" >> "$FM"; stops "$where"                                            # ours
+  printf '0 %s\n' "$f" >> "$FO"; printf '664 %s\n' "$f" >> "$FM"; stops "$where"            # group-writable
+  printf '644 %s\n' "$f" >> "$FM"
+  # root's file in a directory someone else may write, or someone else owns, or through a link
+  mkdir -p "$T/open" "$T/theirs"; printf '{"a":1}\n' | tee "$T/open/s.json" > "$T/theirs/s.json"
+  printf '0 %s\n' "$T/open" "$T/open/s.json" "$T/theirs/s.json" >> "$FO"; printf '4242 %s\n' "$T/theirs" >> "$FO"
+  printf '777 %s\n' "$T/open" >> "$FM"; printf '644 %s\n' "$T/open/s.json" "$T/theirs/s.json" >> "$FM"; printf '755 %s\n' "$T/theirs" >> "$FM"
+  HS="$T/open/s.json" stops "$where"
+  HS="$T/theirs/s.json" stops "$where"
+  ln -s "$f" "$T/link.json"; HS="$T/link.json" stops "$where"
+  { printf '{"a":"'; head -c 1048576 /dev/zero | tr '\0' x; printf '"}\n'; } > "$f"; stops "over 1 MiB"
+  printf '[1,2]\n' > "$f"; stops "not a JSON object"
+  printf 'not json\n' > "$f"; stops "not a JSON object"
+  printf '1 {}\n' > "$f"; stops "not a JSON object"
+  printf '{} {}\n' > "$f"; stops "not a JSON object"
+  # a directory, not a file (root's, closed)
+  mkdir -p "$T/dir"; printf '0 %s\n' "$T/dir" >> "$FO"; HS="$T/dir" stops "$where"
+  # / itself writable by others, or not root's
+  printf '{"a":1}\n' > "$f"
+  printf '777 /\n' >> "$FM"; stops "$where"
+  printf '755 /\n' >> "$FM"; printf '4242 /\n' >> "$FO"; stops "$where"
+  printf '0 /\n' >> "$FO"
+  # the box-writable project config can't name one
+  : > "$CFG"; mkdir -p "$p/.airlock"; printf 'AIRLOCK_SETTINGS=%s\n' "$T/none.json" > "$p/.airlock/config"
+  run _launch "$p"
+  [[ "$output" != *"AIRLOCK_SETTINGS"* ]] || { echo "$output"; false; }
+}
+
 @test "a workspace holding the account's airlock state (\$HOME or above) is refused: it would hand the box its managed settings" {
   f="$T/ms.json"; printf '{"a":1}\n' > "$f"; printf '0 %s\n' "$f" >> "$FO"; printf '644 %s\n' "$f" >> "$FM"
   printf 'AIRLOCK_MANAGED_SETTINGS=%s\n' "$f" > "$CFG"

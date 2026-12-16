@@ -48,6 +48,7 @@ see [dedicated-user.md](dedicated-user.md)).
 | `AIRLOCK_CA_REQUIRED` | empty | `1`: an install with no CA certificate from the host's directory is an error. |
 | `AIRLOCK_GROUPS_FILE` | `/etc/claude-airlock/groups` | Which optional groups the dev image is built with. See [Optional image groups](#optional-image-groups). |
 | `AIRLOCK_MANAGED_SETTINGS` | empty | A Claude Code managed-settings drop-in for every box. See [dedicated-user.md](dedicated-user.md). |
+| `AIRLOCK_SETTINGS` | empty | A settings file root owns, used instead of `~/.config/claude-airlock/settings.json`. Also read from the launching environment; the config file's value wins. See [MCP servers and settings](#mcp-servers-and-settings-from-the-host-only). |
 
 Environment only (refused, or not read, from the config file):
 
@@ -205,7 +206,9 @@ project, which the box can write: check the servers are yours.
 Settings for every box of this account go in `~/.config/claude-airlock/settings.json` (a JSON
 object, at most 1 MiB). Claude gets it read-only through `--settings` (in sessions and `claude
 agents`), above the box's own `settings.json`; the managed settings still win (hooks stay
-managed-only). The workspace's `.claude/settings.json` and `.claude/settings.local.json` are
+managed-only). `AIRLOCK_SETTINGS` (config or environment) names another file instead, root's in a
+tree only root may write (no symlinks), so one file can serve several accounts (the agent users,
+say); a named file that is missing, unsafe, over 1 MiB or not a JSON object stops the launch. The workspace's `.claude/settings.json` and `.claude/settings.local.json` are
 still read in the box, and the box can write them: each launch names any that exist, so check
 changes to them.
 

@@ -2396,10 +2396,46 @@ fi
 # Settings the box can't change: the host's ~/.config/claude-airlock/settings.json (yours, for
 # every project of this account) reaches Claude through --settings, read-only, above the
 # box's own settings.json. Managed settings still win (hooks stay managed-only). Copied per
-# session so a later edit doesn't change a running box.
+# session so a later edit doesn't change a running box. AIRLOCK_SETTINGS (config or environment)
+# names another file instead: root's, in a tree only root may write, so an operator can give
+# several accounts the same settings. A named file that fails the check stops the launch; the
+# config file's value wins over the environment's.
 _host_settings=""
 _hs_src="$HOME/.config/claude-airlock/settings.json"
-if [ -e "$_hs_src" ] || [ -L "$_hs_src" ]; then
+# Every directory above a real path is root's and only root may write it (else one who can write
+# a directory on the way could swap the file).
+_airlock_root_tree() {
+  local d="${1%/*}" m
+  [[ "$1" == /* ]] || return 1
+  while :; do
+    m="$(stat -c %a "${d:-/}" 2>/dev/null)" || m=777
+    if [ "$(stat -c %u "${d:-/}" 2>/dev/null)" != 0 ] || ! [[ "$m" =~ ^[0-7]{3,4}$ ]] || (( 8#$m & 8#022 )); then return 1; fi
+    [ -n "$d" ] || return 0
+    d="${d%/*}"
+  done
+}
+if [ -n "${AIRLOCK_SETTINGS:-}" ]; then
+  _hsr="$(readlink -e -- "$AIRLOCK_SETTINGS" 2>/dev/null)" || { echo "claude-airlock: AIRLOCK_SETTINGS '$AIRLOCK_SETTINGS' does not exist; not launching" >&2; exit 1; }
+  _hsm="$(stat -c %a "$_hsr" 2>/dev/null)" || _hsm=777
+  if [ ! -f "$_hsr" ] || [ "$_hsr" != "$(realpath -s -- "$AIRLOCK_SETTINGS" 2>/dev/null)" ] \
+     || [ "$(stat -c %u "$_hsr" 2>/dev/null)" != 0 ] || ! [[ "$_hsm" =~ ^[0-7]{3,4}$ ]] || (( 8#$_hsm & 8#022 )) \
+     || ! _airlock_root_tree "$_hsr"; then
+    echo "claude-airlock: AIRLOCK_SETTINGS '$AIRLOCK_SETTINGS' must be a file root owns, in a tree only root may write (no symlinks); not launching" >&2; exit 1
+  fi
+  # Read once: the checks below judge the copy, not a file that could change between reads.
+  head -c 1048577 -- "$_hsr" > "$BOX_CFG/settings.json.in" 2>/dev/null || : > "$BOX_CFG/settings.json.in"
+  if [ "$(wc -c < "$BOX_CFG/settings.json.in")" -gt 1048576 ]; then
+    echo "claude-airlock: AIRLOCK_SETTINGS '$_hsr' is over 1 MiB; not launching" >&2; exit 1
+  fi
+  # exactly one JSON object (jq -e alone judges only the last of several documents)
+  if ! command -v jq >/dev/null 2>&1 \
+     || [ "$(jq -s 'length == 1 and (.[0] | type == "object")' "$BOX_CFG/settings.json.in" 2>/dev/null)" != true ] \
+     || ! jq . "$BOX_CFG/settings.json.in" > "$BOX_CFG/settings.json" 2>/dev/null; then
+    echo "claude-airlock: AIRLOCK_SETTINGS '$_hsr' is not a JSON object (or jq is missing); not launching" >&2; exit 1
+  fi
+  rm -f -- "$BOX_CFG/settings.json.in"
+  _host_settings="$BOX_CFG/settings.json"
+elif [ -e "$_hs_src" ] || [ -L "$_hs_src" ]; then
   if [ -f "$_hs_src" ] && [ ! -L "$_hs_src" ] && [ "$(stat -c %s "$_hs_src")" -le 1048576 ] \
      && command -v jq >/dev/null 2>&1 && jq -e 'type == "object"' "$_hs_src" >/dev/null 2>&1 \
      && jq . "$_hs_src" > "$BOX_CFG/settings.json" 2>/dev/null; then
@@ -3053,14 +3089,8 @@ _airlock_box_md_file() {   # $1 = what (for messages), $2 = path: prints its rea
      && { [ "${d%/*}" = "$own" ] || [ "${d%/*}" = "$HOME/.config/claude-airlock" ]; }; then
     printf '%s' "$r"; return 0
   fi
-  if [ "$r" = "$(realpath -s -- "$2" 2>/dev/null)" ] && [ "$(stat -c %u "$r")" = 0 ]; then
-    d="${r%/*}"
-    while :; do
-      m="$(stat -c %a "${d:-/}" 2>/dev/null)" || m=777
-      if [ "$(stat -c %u "${d:-/}" 2>/dev/null)" != 0 ] || ! [[ "$m" =~ ^[0-7]{3,4}$ ]] || (( 8#$m & 8#022 )); then break; fi
-      if [ -z "$d" ]; then printf '%s' "$r"; return 0; fi
-      d="${d%/*}"
-    done
+  if [ "$r" = "$(realpath -s -- "$2" 2>/dev/null)" ] && [ "$(stat -c %u "$r")" = 0 ] && _airlock_root_tree "$r"; then
+    printf '%s' "$r"; return 0
   fi
   echo "claude-airlock: $1 '$2' must be root's in a tree only root may write (no symlinks), or a file of yours directly in $own (a regular file, not a link: copy it there); not launching" >&2
   return 1

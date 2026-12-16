@@ -292,7 +292,9 @@ additions of their own their CLAUDE.md is empty: their system prompts say all th
 every run starts cold. Your own additions for the
 agent's boxes go in a root-owned file (in a root-owned tree, such as `/etc/claude-airlock/agents/`)
 named by `AIRLOCK_BOX_CLAUDE_EXTRA` in its config
-([configuration.md](configuration.md#the-boxs-claudemd)).
+([configuration.md](configuration.md#the-boxs-claudemd)). Claude settings for its boxes go the
+same way: a root-owned JSON file named by `AIRLOCK_SETTINGS`, which one file can serve for every
+agent ([configuration.md](configuration.md#mcp-servers-and-settings-from-the-host-only)).
 
 A user config is yours once written: a later apply never changes it, but names any setting a
 newer default has that it lacks (`note ... has no ...`). Add the line, or a commented-out one to

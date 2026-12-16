@@ -132,7 +132,8 @@ write, and widening anything always prompts on the host.
   workspace's settings (below).
 - Settings you want in every box go in the host's `~/.config/claude-airlock/settings.json`,
   which reaches Claude read-only through `--settings` in sessions and `claude agents`; the box
-  can't change it. An argument you pass yourself (`airlock --settings X`) takes its place.
+  can't change it. `AIRLOCK_SETTINGS` names a root-owned file instead, in a tree only root may write.
+  An argument you pass yourself (`airlock --settings X`) takes its place.
 - MCP servers come only from the host. Each box's managed MCP config
   (`/etc/claude-code/managed-mcp.json`, read-only) holds what `airlock mcp-servers set` stored
   for that project, plus Playwright on the Playwright image, and nothing else. Claude Code gives
