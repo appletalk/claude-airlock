@@ -14,6 +14,63 @@ fail=0
 ran=0
 skipped=0
 
+# The sections run in parallel: this script starts AIRLOCK_VALIDATOR_JOBS copies of itself
+# (default: the CPU count, at most 8; 1 runs them one at a time), each running every Nth
+# section and writing each section's output to its own file. Then it prints the sections in
+# their order and sums the counts, so the output reads as one serial run. The checks are the
+# same; only what runs at the same time changes. Every copy must see the same list of
+# sections and report back, and every section must have its output, or the run fails.
+SHARD="${AIRLOCK_VALIDATOR_SHARD:-}"   # i/N in a copy; empty in the driver
+if [ -z "$SHARD" ]; then
+  jobs="${AIRLOCK_VALIDATOR_JOBS:-}"
+  if ! [[ "$jobs" =~ ^[1-9][0-9]?$ ]]; then
+    jobs="$(nproc 2>/dev/null || echo 1)"; [[ "$jobs" =~ ^[0-9]+$ ]] || jobs=1
+    [ "$jobs" -le 8 ] || jobs=8; [ "$jobs" -ge 1 ] || jobs=1
+  fi
+  out="$(mktemp -d)" || { echo "validator-checks: no temporary directory" >&2; exit 1; }
+  pids=()
+  for ((i = 0; i < jobs; i++)); do
+    AIRLOCK_VALIDATOR_SHARD="$i/$jobs" AIRLOCK_VALIDATOR_OUT="$out" bash "${BASH_SOURCE[0]}" "$FIXTURES" &
+    pids+=("$!")
+  done
+  bad_copy=0
+  for ((i = 0; i < jobs; i++)); do
+    wait "${pids[$i]}"; rc=$?
+    [ "$rc" -le 1 ] || { echo "validator-checks: copy $i/$jobs ended with exit $rc" >&2; bad_copy=1; }
+  done
+  for f in "$out"/pre.*; do
+    [ -s "$f" ] || continue
+    echo "validator-checks: copy ${f##*.} said, before its first section:" >&2; sed 's/^/  /' "$f" >&2; bad_copy=1
+  done
+  secs=""
+  for ((i = 0; i < jobs; i++)); do
+    if ! read -r n r k fl 2>/dev/null < "$out/summary.$i" || ! [[ "$n$r$k$fl" =~ ^[0-9]+$ ]]; then
+      echo "validator-checks: copy $i/$jobs did not report back" >&2; bad_copy=1; continue
+    fi
+    [ -z "$secs" ] || [ "$secs" = "$n" ] || { echo "validator-checks: the copies saw different sections ($secs, $n)" >&2; bad_copy=1; }
+    secs=$n; ran=$((ran + r)); skipped=$((skipped + k)); [ "$fl" = 0 ] || fail=1
+  done
+  for ((j = 1; j <= ${secs:-0}; j++)); do
+    f="$out/$(printf 'sec.%04d' "$j")"
+    if [ -f "$f" ]; then cat "$f"; else echo "validator-checks: section $j has no output" >&2; bad_copy=1; fi
+  done
+  rm -rf -- "$out"
+  [ "$bad_copy" = 0 ] && [ -n "$secs" ] || fail=1
+  printf '\n'
+  if [ "$fail" -eq 0 ]; then
+    printf '\033[32mall %d validator checks passed\033[0m -- offline, at minimal egress (%d sections skipped: groups not in this image; %d at a time).\n' "$ran" "$skipped" "$jobs"
+  else
+    printf '\033[31mvalidator checks failed\033[0m -- see above (%d at a time).\n' "$jobs"
+  fi
+  exit "$fail"
+fi
+[[ "$SHARD" =~ ^([0-9]+)/([1-9][0-9]?)$ ]] && [ "${BASH_REMATCH[1]}" -lt "${BASH_REMATCH[2]}" ] \
+  || { echo "validator-checks: bad AIRLOCK_VALIDATOR_SHARD $SHARD" >&2; exit 2; }
+SHARD_I=${BASH_REMATCH[1]} SHARD_N=${BASH_REMATCH[2]}
+OUT="${AIRLOCK_VALIDATOR_OUT:?}"
+exec >"$OUT/pre.$SHARD_I" 2>&1
+sec=0
+
 # Optional groups (image/dev/groups): what this image was built with, one name per line.
 # A section of a group that was not built is skipped and SAYS so; the "groups" section
 # below checks the record against the image both ways, so a skip cannot hide a group that
@@ -26,7 +83,12 @@ on=1
 pass() { [ "$on" = 1 ] || return 0; printf '  \033[32mok\033[0m    %s\n' "$1"; ran=$((ran + 1)); }
 bad()  { [ "$on" = 1 ] || return 0; printf '  \033[31mFAIL\033[0m  %s\n' "$1"; fail=1; ran=$((ran + 1)); }
 # hdr <title> [group]: start a section; with a group that is not built, its checks are skipped.
-hdr()  { printf '\n\033[1m%s\033[0m\n' "$1"; on=1
+# Every copy counts every section; it runs only its own (every SHARD_N-th), each into its own
+# file, and stays silent and does nothing in the others (on=0).
+hdr()  { sec=$((sec + 1))
+         if [ $(((sec - 1) % SHARD_N)) -ne "$SHARD_I" ]; then on=0; return 0; fi
+         exec >"$OUT/$(printf 'sec.%04d' "$sec")" 2>&1
+         printf '\n\033[1m%s\033[0m\n' "$1"; on=1
          if [ -n "${2:-}" ] && ! in_group "$2"; then
            on=0; skipped=$((skipped + 1)); printf '  skipped: group %s is not in this image\n' "$2"
          fi; }
@@ -471,10 +533,6 @@ hdr "out-of-scope commands do not succeed offline" terraform
 expect_fail "terraform init cannot reach the provider registry" \
   timeout 20 terraform init -backend=false -input=false terraform/good
 
-hdr ""
-if [ "$fail" -eq 0 ]; then
-  printf '\033[32mall %d validator checks passed\033[0m -- offline, at minimal egress (%d sections skipped: groups not in this image).\n' "$ran" "$skipped"
-else
-  printf '\033[31mvalidator checks failed\033[0m -- see above.\n'
-fi
+# This copy's counts, for the driver: sections seen, checks run, sections skipped, failed.
+printf '%d %d %d %d\n' "$sec" "$ran" "$skipped" "$fail" > "$OUT/summary.$SHARD_I"
 exit "$fail"
