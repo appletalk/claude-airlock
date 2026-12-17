@@ -1882,6 +1882,9 @@ case "$cmd" in
         # foreground of a serial run; an operator killed outright (SIGKILL) leaves them running.
         # stdin is /dev/null: a job in a background group that touches the terminal (machinectl
         # puts a terminal stdin into raw mode) is stopped by the kernel, and the wait would hang.
+        # So polkit can't ask for a password here: the operator's agent-shell action has to be
+        # granted without one (airlock-agents-apply's rule, for the active session), else the
+        # installs fail and say so.
         failed=() users=() pids=()
         held="$(mktemp -d)" || die "no temporary directory for the installs' output"
         # shellcheck disable=SC2064  # $held now: the trap outlives this block's variables
