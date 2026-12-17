@@ -395,7 +395,6 @@
         "setreuid32",
         "setrlimit",
         "setsid",
-        "setsockopt",
         "setuid",
         "setuid32",
         "setxattr",
@@ -1078,6 +1077,288 @@
         }
       ],
       "comment": "airlock: socketpair is AF_UNIX's; other families would only load kernel modules"
+    },
+    {
+      "names": [
+        "setsockopt"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 4294967292,
+          "valueTwo": 0,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "airlock: setsockopt levels below 512 except IPPROTO_TCP, by the low 32 bits the kernel keeps (an int argument: high bits are dropped, so a mask over bits 0-31 can't be dodged)"
+    },
+    {
+      "names": [
+        "setsockopt"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 4294967294,
+          "valueTwo": 4,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "airlock: setsockopt levels below 512 except IPPROTO_TCP, by the low 32 bits the kernel keeps (an int argument: high bits are dropped, so a mask over bits 0-31 can't be dodged)"
+    },
+    {
+      "names": [
+        "setsockopt"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 4294967295,
+          "valueTwo": 7,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "airlock: setsockopt levels below 512 except IPPROTO_TCP, by the low 32 bits the kernel keeps (an int argument: high bits are dropped, so a mask over bits 0-31 can't be dodged)"
+    },
+    {
+      "names": [
+        "setsockopt"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 4294967288,
+          "valueTwo": 8,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "airlock: setsockopt levels below 512 except IPPROTO_TCP, by the low 32 bits the kernel keeps (an int argument: high bits are dropped, so a mask over bits 0-31 can't be dodged)"
+    },
+    {
+      "names": [
+        "setsockopt"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 4294967280,
+          "valueTwo": 16,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "airlock: setsockopt levels below 512 except IPPROTO_TCP, by the low 32 bits the kernel keeps (an int argument: high bits are dropped, so a mask over bits 0-31 can't be dodged)"
+    },
+    {
+      "names": [
+        "setsockopt"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 4294967264,
+          "valueTwo": 32,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "airlock: setsockopt levels below 512 except IPPROTO_TCP, by the low 32 bits the kernel keeps (an int argument: high bits are dropped, so a mask over bits 0-31 can't be dodged)"
+    },
+    {
+      "names": [
+        "setsockopt"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 4294967232,
+          "valueTwo": 64,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "airlock: setsockopt levels below 512 except IPPROTO_TCP, by the low 32 bits the kernel keeps (an int argument: high bits are dropped, so a mask over bits 0-31 can't be dodged)"
+    },
+    {
+      "names": [
+        "setsockopt"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 4294967168,
+          "valueTwo": 128,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "airlock: setsockopt levels below 512 except IPPROTO_TCP, by the low 32 bits the kernel keeps (an int argument: high bits are dropped, so a mask over bits 0-31 can't be dodged)"
+    },
+    {
+      "names": [
+        "setsockopt"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 4294967040,
+          "valueTwo": 256,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "airlock: setsockopt levels below 512 except IPPROTO_TCP, by the low 32 bits the kernel keeps (an int argument: high bits are dropped, so a mask over bits 0-31 can't be dodged)"
+    },
+    {
+      "names": [
+        "setsockopt"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 6,
+          "valueTwo": 0,
+          "op": "SCMP_CMP_EQ"
+        },
+        {
+          "index": 2,
+          "value": 4294967280,
+          "valueTwo": 0,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "airlock: IPPROTO_TCP options below 128 except TCP_ULP (31): no kernel TLS or other upper-layer protocol from a box (CVE-2026-145930 class); level matched exactly"
+    },
+    {
+      "names": [
+        "setsockopt"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 6,
+          "valueTwo": 0,
+          "op": "SCMP_CMP_EQ"
+        },
+        {
+          "index": 2,
+          "value": 4294967288,
+          "valueTwo": 16,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "airlock: IPPROTO_TCP options below 128 except TCP_ULP (31): no kernel TLS or other upper-layer protocol from a box (CVE-2026-145930 class); level matched exactly"
+    },
+    {
+      "names": [
+        "setsockopt"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 6,
+          "valueTwo": 0,
+          "op": "SCMP_CMP_EQ"
+        },
+        {
+          "index": 2,
+          "value": 4294967292,
+          "valueTwo": 24,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "airlock: IPPROTO_TCP options below 128 except TCP_ULP (31): no kernel TLS or other upper-layer protocol from a box (CVE-2026-145930 class); level matched exactly"
+    },
+    {
+      "names": [
+        "setsockopt"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 6,
+          "valueTwo": 0,
+          "op": "SCMP_CMP_EQ"
+        },
+        {
+          "index": 2,
+          "value": 4294967294,
+          "valueTwo": 28,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "airlock: IPPROTO_TCP options below 128 except TCP_ULP (31): no kernel TLS or other upper-layer protocol from a box (CVE-2026-145930 class); level matched exactly"
+    },
+    {
+      "names": [
+        "setsockopt"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 6,
+          "valueTwo": 0,
+          "op": "SCMP_CMP_EQ"
+        },
+        {
+          "index": 2,
+          "value": 4294967295,
+          "valueTwo": 30,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "airlock: IPPROTO_TCP options below 128 except TCP_ULP (31): no kernel TLS or other upper-layer protocol from a box (CVE-2026-145930 class); level matched exactly"
+    },
+    {
+      "names": [
+        "setsockopt"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 6,
+          "valueTwo": 0,
+          "op": "SCMP_CMP_EQ"
+        },
+        {
+          "index": 2,
+          "value": 4294967264,
+          "valueTwo": 32,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "airlock: IPPROTO_TCP options below 128 except TCP_ULP (31): no kernel TLS or other upper-layer protocol from a box (CVE-2026-145930 class); level matched exactly"
+    },
+    {
+      "names": [
+        "setsockopt"
+      ],
+      "action": "SCMP_ACT_ALLOW",
+      "args": [
+        {
+          "index": 1,
+          "value": 6,
+          "valueTwo": 0,
+          "op": "SCMP_CMP_EQ"
+        },
+        {
+          "index": 2,
+          "value": 4294967232,
+          "valueTwo": 64,
+          "op": "SCMP_CMP_MASKED_EQ"
+        }
+      ],
+      "comment": "airlock: IPPROTO_TCP options below 128 except TCP_ULP (31): no kernel TLS or other upper-layer protocol from a box (CVE-2026-145930 class); level matched exactly"
     },
     {
       "names": [

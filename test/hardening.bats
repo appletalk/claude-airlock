@@ -76,6 +76,37 @@ setup() { setup_airlock_env; }
   grep -q 'seccomp-checks.py' "$BATS_TEST_DIRNAME/../scripts/image-smoke.sh"
 }
 
+@test "the seccomp profile: setsockopt never attaches a TCP ULP (kTLS), high bits included" {
+  prof="$BATS_TEST_DIRNAME/../image/seccomp.json"
+  # A model of the setsockopt rules: libseccomp compares all 64 bits, the kernel keeps the low
+  # 32 of its int level and optname. Every (level, optname) a rule admits must, after that
+  # truncation, be something other than (IPPROTO_TCP, TCP_ULP); everyday options stay admitted.
+  python3 - "$prof" <<'PY'
+import json, sys
+rules = [r for r in json.load(open(sys.argv[1]))["syscalls"] if "setsockopt" in r["names"]]
+assert rules and all(r["action"] == "SCMP_ACT_ALLOW" for r in rules), "setsockopt: allow rules only (the default refuses)"
+assert all(r.get("args") for r in rules), "setsockopt: no unconditional rule"
+def admitted(level, opt):
+    for r in rules:
+        if all({"SCMP_CMP_EQ": lambda a: (level, opt)[a["index"] - 1] == a["value"],
+                "SCMP_CMP_MASKED_EQ": lambda a: ((level, opt)[a["index"] - 1] & a["value"]) == a["valueTwo"]}[a["op"]](a)
+               for a in r["args"]):
+            return True
+    return False
+assert all(a["index"] in (1, 2) and a["op"] in ("SCMP_CMP_EQ", "SCMP_CMP_MASKED_EQ") for r in rules for a in r["args"])
+hi = [0, 1 << 32, 0xFFFFFFFF00000000, 1 << 63]
+low = lambda x: x & 0xFFFFFFFF
+bad = [(l, o) for l in list(range(0, 1100)) for o in range(0, 300) if admitted(l, o) and low(l) == 6 and low(o) == 31]
+bad += [(h | 6, h2 | 31) for h in hi for h2 in hi if admitted(h | 6, h2 | 31)]
+bad += [(h | 6, o) for h in hi for o in range(0, 300) if admitted(h | 6, o) and low(o) == 31]
+assert not bad, f"TCP_ULP admitted: {bad[:5]}"
+for level, opt in ((1, 2), (1, 9), (6, 1), (6, 4), (6, 13), (0, 1), (41, 26), (270, 1), (17, 1)):
+    assert admitted(level, opt), f"everyday setsockopt({level}, {opt}) refused"
+assert not admitted(512, 1), "level 512 admitted (levels stop at 511)"
+assert not admitted(6, 31), "TCP_ULP admitted"
+PY
+}
+
 @test "the doctor and the image smoke test run their boxes under the same profile" {
   grep -q 'seccomp=.*image/seccomp.json' "$BATS_TEST_DIRNAME/../scripts/airlock-doctor.sh"
   grep -q 'seccomp=.*image/seccomp.json' "$BATS_TEST_DIRNAME/../scripts/image-smoke.sh"

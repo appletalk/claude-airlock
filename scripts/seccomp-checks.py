@@ -58,6 +58,16 @@ refused("socket(AF_INET | 1<<32)", 41, socket.AF_INET | (1 << 32), STREAM, 0)
 refused("socket(AF_VSOCK)", 41, AF_VSOCK, STREAM, 0)
 refused("socket(AF_PACKET)", 41, AF_PACKET, 3, 0)
 refused("socketpair(AF_ALG)", 53, AF_ALG, SEQPACKET, 0, ctypes.addressof(ctypes.c_int(0)))
+SOL_TCP, TCP_ULP = 6, 31
+_tcp = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+_ulp = ctypes.c_char_p(b"tls")
+for lvl, opt, what in ((SOL_TCP, TCP_ULP, "setsockopt(TCP_ULP)"),
+                       (SOL_TCP | (1 << 32), TCP_ULP, "setsockopt(TCP_ULP, level | 1<<32)"),
+                       (SOL_TCP, TCP_ULP | (1 << 32), "setsockopt(TCP_ULP | 1<<32)"),
+                       (SOL_TCP | (1 << 32), TCP_ULP | (1 << 32), "setsockopt(both | 1<<32)")):
+    refused(what, 54, _tcp.fileno(), lvl, opt, ctypes.cast(_ulp, ctypes.c_void_p).value, 4)
+refused("setsockopt(level 512)", 54, _tcp.fileno(), 512, 1, ctypes.addressof(ctypes.c_int(1)), 4)
+_tcp.close()
 killed("x32 socket(AF_ALG)", lambda: sc(0x40000000 | 41, AF_ALG, SEQPACKET, 0))
 
 
@@ -85,4 +95,19 @@ try:
 except OSError as ex:
     report(False, "socketpair(AF_UNIX) works", errno.errorcode.get(ex.errno, ex.errno))
 report(os.memfd_create("x") >= 0, "memfd_create works", "ok")
+for fam, lvl, opt, val, name in ((socket.AF_INET, socket.SOL_SOCKET, socket.SO_REUSEADDR, 1, "SO_REUSEADDR"),
+                                 (socket.AF_INET, socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1, "SO_KEEPALIVE"),
+                                 (socket.AF_INET, socket.IPPROTO_TCP, socket.TCP_NODELAY, 1, "TCP_NODELAY"),
+                                 (socket.AF_INET, socket.IPPROTO_TCP, socket.TCP_KEEPIDLE, 60, "TCP_KEEPIDLE"),
+                                 (socket.AF_INET, socket.IPPROTO_TCP, 13, b"cubic", "TCP_CONGESTION"),
+                                 (socket.AF_INET6, socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 1, "IPV6_V6ONLY"),
+                                 (socket.AF_INET, socket.IPPROTO_IP, socket.IP_TOS, 0x10, "IP_TOS")):
+    s_ = socket.socket(fam, socket.SOCK_STREAM)
+    try:
+        s_.setsockopt(lvl, opt, val)
+        report(True, f"setsockopt({name}) works", "ok")
+    except OSError as ex:
+        report(False, f"setsockopt({name}) works", errno.errorcode.get(ex.errno, ex.errno))
+    finally:
+        s_.close()
 raise SystemExit(1 if fails else 0)
