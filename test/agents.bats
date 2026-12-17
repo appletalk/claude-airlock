@@ -1119,14 +1119,60 @@ PY
 @test "agent update: a failure for one user keeps the bundle and says whose; the others still install" {
     update_stubs
     printf 'agent-web:x:1101:1101::/home/agent-web:/bin/bash\nagent-guard:x:1102:1102::/home/agent-guard:/bin/bash\n' > "$PASSWD"
-    # install-bundle.sh fails only in agent-web's manager (the stub's machinectl passes the user on)
-    sed -i 's/^case "${INSTALL:-ok}" in/[ "$(cat "$AS_FILE")" = agent-web@ ] \&\& exit 4\ncase "${INSTALL:-ok}" in/' "$T/inbox/airlock/install-bundle.sh"
-    export AS_FILE="$T/as"
-    sed -i 's|^echo "machinectl \$\*" >> "\$LOG"$|echo "machinectl $*" >> "$LOG"; printf %s "$3" > "$AS_FILE"|' "$T/bin/machinectl"
+    # install-bundle.sh fails only in agent-web's manager (the stub's machinectl passes the user
+    # on in its environment: the users install at the same time, so no shared file)
+    sed -i 's/^case "${INSTALL:-ok}" in/[ "$STUB_AS" = agent-web@ ] \&\& exit 4\ncase "${INSTALL:-ok}" in/' "$T/inbox/airlock/install-bundle.sh"
+    sed -i 's|^echo "machinectl \$\*" >> "\$LOG"$|echo "machinectl $*" >> "$LOG"; export STUB_AS="$3"|' "$T/bin/machinectl"
     HOME="$H" run "$O" update
     [ "$status" -ne 0 ]
     [[ "$output" == *"agent has it"*"agent-guard has it"*"the install failed for agent-web"*"bundle stays"* ]] || { echo "$output"; return 1; }
     if grep -q -- "--clean" "$LOG"; then echo "should not match (line 769)"; return 1; fi
+}
+
+# The stub install for the side-by-side tests: each user's lines with pauses between, start and
+# end marks in a shared log (the user from the stub machinectl's environment).
+side_by_side_stubs() {
+    update_stubs
+    printf 'agent-web:x:1101:1101::/home/agent-web:/bin/bash\nagent-guard:x:1102:1102::/home/agent-guard:/bin/bash\n' > "$PASSWD"
+    sed -i 's|^echo "machinectl \$\*" >> "\$LOG"$|echo "machinectl $*" >> "$LOG"; export STUB_AS="$3"|' "$T/bin/machinectl"
+    export MARKS="$T/marks"; : > "$MARKS"
+    cat > "$T/inbox/airlock/install-bundle.sh" <<'S'
+u=${STUB_AS%@}
+echo "start $u" >> "$MARKS"
+for n in 1 2 3; do echo "$u line $n"; sleep "${PAUSE:-0.3}"; done
+echo "end $u" >> "$MARKS"
+S
+}
+
+@test "agent update: the users install side by side, and each one's output comes whole, in the usual order" {
+    side_by_side_stubs
+    HOME="$H" run "$O" update
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    # every install started before the first one ended
+    [ "$(head -n 3 "$MARKS" | grep -c '^start ')" = 3 ] || { cat "$MARKS"; return 1; }
+    # each user's lines together under its own heading, agent first
+    exp=""; for u in agent agent-web agent-guard; do exp+="==> $u"$'\n'"$u line 1"$'\n'"$u line 2"$'\n'"$u line 3"$'\n\n'"$u has it"$'\n'; done
+    [[ "$output" == *"$exp"* ]] || { echo "$output"; return 1; }
+}
+
+@test "agent update: an interrupt stops every user's install, and the held output goes" {
+    side_by_side_stubs
+    mkdir -p "$T/optmp"
+    PAUSE=2 TMPDIR="$T/optmp" HOME="$H" "$O" update > "$T/out" 2>&1 &
+    op=$!
+    for _ in $(seq 50); do [ "$(grep -c '^start ' "$MARKS")" = 3 ] && break; sleep 0.1; done
+    [ "$(grep -c '^start ' "$MARKS")" = 3 ] || { cat "$T/out"; return 1; }
+    # TERM, not INT: a background job of this non-interactive shell starts with INT ignored, which
+    # bash can't trap (a Ctrl-C reaches the operator in the foreground, with the same handler)
+    kill -TERM "$op"
+    rc=0; wait "$op" || rc=$?
+    [ "$rc" = 130 ] || { echo "exit $rc"; cat "$T/out"; return 1; }
+    sleep 3   # longer than an install's next pause: a survivor would mark its end
+    ! grep -q '^end ' "$MARKS" || { cat "$MARKS"; return 1; }
+    ! pgrep -f "$T/inbox/airlock/install-bundle.sh" >/dev/null || { echo "an install still runs"; return 1; }
+    # the held output is gone, and the bundle stays (no --clean after an interrupt)
+    [ -z "$(ls -A "$T/optmp")" ] || { ls -la "$T/optmp"; return 1; }
+    ! grep -q -- "--clean" "$LOG" || false
 }
 
 @test "agent-web's and agent-guard's managers: the same sandbox as agent's, their own root-owned airlock config" {

@@ -1875,15 +1875,32 @@ case "$cmd" in
         [ -x "$bundle" ] || die "no installed claude-airlock with bundles ($bundle): make install-airlock in claude-airlock first"
         [ -d "$INBOX/airlock" ] && [ -w "$INBOX/airlock" ] || die "$INBOX/airlock missing or not writable (airlock-agents-apply)"
         "$bundle" "$INBOX/airlock"
-        failed=()
+        # The users install side by side (separate accounts, separate image stores; each runs
+        # its own checks), each one's output held in a private directory and printed whole, in
+        # the usual order, once it is done. Each in its own process group (set -m), so an
+        # interrupt stops every install, as it stops the one in the foreground of a serial run.
+        failed=() users=() pids=()
+        held="$(mktemp -d)" || die "no temporary directory for the installs' output"
+        # shellcheck disable=SC2064  # $held now: the trap outlives this block's variables
+        trap "for p in \${pids[*]:-}; do kill -TERM -- -\$p 2>/dev/null; done; rm -rf -- '$held'; exit 130" INT TERM HUP
+        set -m
         for AS in "$AGENT" $WEB $GUARD $AUDITOR; do
-            if [ "$AS" != "$AGENT" ] && ! getent passwd "$AS" >/dev/null; then
-                echo "$AS: not provisioned, skipped"; continue
-            fi
-            echo "==> $AS"
-            if orun /bin/bash "$INBOX/airlock/install-bundle.sh"; then echo "$AS has it"
-            else failed+=("$AS"); fi
+            users+=("$AS")
+            if [ "$AS" != "$AGENT" ] && ! getent passwd "$AS" >/dev/null; then pids+=(""); continue; fi
+            orun /bin/bash "$INBOX/airlock/install-bundle.sh" > "$held/$AS" 2>&1 &
+            pids+=("$!")
         done
+        set +m
+        echo "==> installing side by side (each user's output follows when it is done)"
+        for i in "${!users[@]}"; do
+            if [ -z "${pids[$i]}" ]; then echo "${users[$i]}: not provisioned, skipped"; continue; fi
+            rc=0; wait "${pids[$i]}" || rc=$?
+            echo "==> ${users[$i]}"
+            cat -- "$held/${users[$i]}"
+            if [ "$rc" = 0 ]; then echo "${users[$i]} has it"; else failed+=("${users[$i]}"); fi
+        done
+        trap - INT TERM HUP
+        rm -rf -- "$held"
         AS=$AGENT
         [ ${#failed[@]} -eq 0 ] || die "the install failed for ${failed[*]} (above); the bundle stays in $INBOX/airlock for a look"
         "$bundle" --clean "$INBOX/airlock"
