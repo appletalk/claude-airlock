@@ -24,10 +24,12 @@ SHARD="${AIRLOCK_VALIDATOR_SHARD:-}"   # i/N in a copy; empty in the driver
 if [ -z "$SHARD" ]; then
   jobs="${AIRLOCK_VALIDATOR_JOBS:-}"
   if ! [[ "$jobs" =~ ^[1-9][0-9]?$ ]]; then
+    [ -z "$jobs" ] || echo "validator-checks: AIRLOCK_VALIDATOR_JOBS=$jobs is not 1-99; using the CPU count" >&2
     jobs="$(nproc 2>/dev/null || echo 1)"; [[ "$jobs" =~ ^[0-9]+$ ]] || jobs=1
     [ "$jobs" -le 8 ] || jobs=8; [ "$jobs" -ge 1 ] || jobs=1
   fi
   out="$(mktemp -d)" || { echo "validator-checks: no temporary directory" >&2; exit 1; }
+  trap 'rm -rf -- "$out"' EXIT
   pids=()
   for ((i = 0; i < jobs; i++)); do
     AIRLOCK_VALIDATOR_SHARD="$i/$jobs" AIRLOCK_VALIDATOR_OUT="$out" bash "${BASH_SOURCE[0]}" "$FIXTURES" &
@@ -38,9 +40,10 @@ if [ -z "$SHARD" ]; then
     wait "${pids[$i]}"; rc=$?
     [ "$rc" -le 1 ] || { echo "validator-checks: copy $i/$jobs ended with exit $rc" >&2; bad_copy=1; }
   done
-  for f in "$out"/pre.*; do
+  for f in "$out"/pre.* "$out"/stray.*; do
     [ -s "$f" ] || continue
-    echo "validator-checks: copy ${f##*.} said, before its first section:" >&2; sed 's/^/  /' "$f" >&2; bad_copy=1
+    case "$f" in */pre.*) w="before its first section" ;; *) w="outside its own sections (code a section doesn't gate)" ;; esac
+    echo "validator-checks: copy ${f##*.} said, $w:" >&2; sed 's/^/  /' "$f" >&2; bad_copy=1
   done
   secs=""
   for ((i = 0; i < jobs; i++)); do
@@ -54,13 +57,12 @@ if [ -z "$SHARD" ]; then
     f="$out/$(printf 'sec.%04d' "$j")"
     if [ -f "$f" ]; then cat "$f"; else echo "validator-checks: section $j has no output" >&2; bad_copy=1; fi
   done
-  rm -rf -- "$out"
   [ "$bad_copy" = 0 ] && [ -n "$secs" ] || fail=1
   printf '\n'
   if [ "$fail" -eq 0 ]; then
     printf '\033[32mall %d validator checks passed\033[0m -- offline, at minimal egress (%d sections skipped: groups not in this image; %d at a time).\n' "$ran" "$skipped" "$jobs"
   else
-    printf '\033[31mvalidator checks failed\033[0m -- see above (%d at a time).\n' "$jobs"
+    printf '\033[31mvalidator checks failed\033[0m -- see above (%d checks, %d sections skipped; %d at a time).\n' "$ran" "$skipped" "$jobs"
   fi
   exit "$fail"
 fi
@@ -84,9 +86,10 @@ pass() { [ "$on" = 1 ] || return 0; printf '  \033[32mok\033[0m    %s\n' "$1"; r
 bad()  { [ "$on" = 1 ] || return 0; printf '  \033[31mFAIL\033[0m  %s\n' "$1"; fail=1; ran=$((ran + 1)); }
 # hdr <title> [group]: start a section; with a group that is not built, its checks are skipped.
 # Every copy counts every section; it runs only its own (every SHARD_N-th), each into its own
-# file, and stays silent and does nothing in the others (on=0).
+# file. In the others its checks do nothing (on=0); anything else that prints there is code no
+# section gates (it would run in every copy), and the driver fails the run on it.
 hdr()  { sec=$((sec + 1))
-         if [ $(((sec - 1) % SHARD_N)) -ne "$SHARD_I" ]; then on=0; return 0; fi
+         if [ $(((sec - 1) % SHARD_N)) -ne "$SHARD_I" ]; then exec >>"$OUT/stray.$SHARD_I" 2>&1; on=0; return 0; fi
          exec >"$OUT/$(printf 'sec.%04d' "$sec")" 2>&1
          printf '\n\033[1m%s\033[0m\n' "$1"; on=1
          if [ -n "${2:-}" ] && ! in_group "$2"; then
@@ -129,6 +132,7 @@ expect_fail() {
 # Work on a writable copy: the fixtures are mounted read-only, and some linters
 # want to write a cache next to the files they read.
 work="$(mktemp -d)"
+trap 'rm -rf -- "$work"' EXIT
 cp -R "$FIXTURES"/. "$work"/
 cd "$work" || exit 1
 
@@ -472,10 +476,11 @@ expect_fail "ssh -G rejects an unknown option"              ssh -G -F ssh/bad_co
 # trip, no remote. Invoked through "$@"; 127 when git is absent, as for sops above.
 # shellcheck disable=SC2317,SC2329
 git_roundtrip() { command -v git >/dev/null || return 127
-                  local r; r="$(mktemp -d)"
+                  local r rc; r="$(mktemp -d)" || return 1
                   git -C "$r" init -q \
                     && git -C "$r" -c user.name=smoke -c user.email=smoke@example.invalid commit -q --allow-empty -m smoke \
-                    && [ "$(git -C "$r" rev-list --count HEAD)" = 1 ]; }
+                    && [ "$(git -C "$r" rev-list --count HEAD)" = 1 ]
+                  rc=$?; rm -rf "$r"; return "$rc"; }
 # Same for rsync: a local tree copy, checked byte for byte.
 # shellcheck disable=SC2317,SC2329
 rsync_roundtrip() { command -v rsync >/dev/null || return 127

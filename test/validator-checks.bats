@@ -13,6 +13,12 @@ setup() {
   F="$BATS_TEST_DIRNAME/fixtures/validators"
 }
 
+# counts <file>: the summary's "<checks> <skipped>" and the printed "<ok+FAIL lines> <skip lines>"
+counts() {
+  local sum; sum="$(sed -E $'s/\e\\[[0-9;]*m//g' "$1" | sed -nE 's/^all ([0-9]+) validator checks passed.*\(([0-9]+) sections skipped.*/\1 \2/p; s/^validator checks failed.*\(([0-9]+) checks, ([0-9]+) sections skipped.*/\1 \2/p')"
+  printf '%s|%s %s\n' "$sum" "$(grep -cE $'^  \e\\[3[12]m(ok|FAIL)' "$1")" "$(grep -c '^  skipped: group' "$1")"
+}
+
 # The output without the summary's "N at a time".
 norm() { sed -E 's/;? ?\(?[0-9]+ at a time\)?//' "$1"; }
 
@@ -24,6 +30,10 @@ norm() { sed -E 's/;? ?\(?[0-9]+ at a time\)?//' "$1"; }
   # every section printed once (groups, acl, shellcheck, ... and the skipped ones)
   [ "$(grep -c 'skipped: group' "$T/three")" -gt 5 ]
   grep -q '1 at a time' "$T/one"; grep -q '3 at a time' "$T/three"
+  # the summary counts what was printed, once (a double count or a copy running every
+  # section would break this)
+  c="$(counts "$T/three")"; [ "${c%|*}" = "${c#*|}" ] || { echo "summary|printed: $c"; false; }
+  c="$(counts "$T/one")"; [ "${c%|*}" = "${c#*|}" ] || { echo "summary|printed (1 copy): $c"; false; }
   # in the script's order: the first section first, the last last (a reversed or shuffled
   # merge would print the same thing in both runs, so the comparison alone can't see it)
   heads="$(grep -E $'^\e\\[1m.+\e\\[0m$' "$T/three" | sed -E $'s/\e\\[[0-9;]*m//g')"
@@ -51,4 +61,36 @@ norm() { sed -E 's/;? ?\(?[0-9]+ at a time\)?//' "$1"; }
   [ "$status" -eq 2 ]
   run env AIRLOCK_VALIDATOR_SHARD=x AIRLOCK_VALIDATOR_OUT="$T" bash "$S" "$F"
   [ "$status" -eq 2 ]
+}
+
+# faulty <name> <after-pattern> <line>: a copy of the script with <line> inserted after the first
+# line matching <after-pattern>; prints its path.
+faulty() {
+  local f="$T/$1.sh"
+  awk -v pat="$2" -v ins="$3" '{ print } !done && index($0, pat) { print ins; done = 1 }' "$S" > "$f"
+  grep -qF -- "$3" "$f" || { echo "fault not inserted: $1" >&2; return 1; }
+  printf '%s' "$f"
+}
+SUMMARY='printf '"'"'%d %d %d %d\\n'"'"' "$sec"'
+
+@test "validator-checks: each driver guard fails the run when one copy breaks" {
+  # name, inserted after, the fault (copy 1 of 3), what the driver must say: tab-separated
+  while IFS=$'\t' read -r name after line want; do
+    f="$(faulty "$name" "$after" "$line")"
+    rc=0; out="$(AIRLOCK_VALIDATOR_JOBS=3 bash "$f" "$F" 2>&1)" || rc=$?
+    [ "$rc" -ne 0 ] || { echo "$name: the run passed"; false; }
+    [[ "$out" == *"$want"* ]] || { echo "$name: no '$want' in:"; tail -5 <<<"$out"; false; }
+    [[ "$out" == *"validator checks failed"* ]] || { echo "$name: no failure summary"; false; }
+  done <<EOF2
+exit-code	OUT="\${AIRLOCK_VALIDATOR_OUT:?}"	[ "\$SHARD_I" != 1 ] || exit 3	ended with exit 3
+no-report	$SUMMARY	[ "\$SHARD_I" != 1 ] || rm -f "\$OUT/summary.\$SHARD_I"	did not report back
+sections	hdr "drill"	[ "\$SHARD_I" != 1 ] || sec=\$((sec + 1))	different sections
+no-output	$SUMMARY	[ "\$SHARD_I" != 1 ] || rm -f "\$OUT/sec.0002"	section 2 has no output
+stray	hdr "drill"	echo ungated output	outside its own sections
+EOF2
+}
+
+@test "validator-checks: a bad AIRLOCK_VALIDATOR_JOBS says so" {
+  run env AIRLOCK_VALIDATOR_JOBS=0 bash "$S" "$T/no-such-fixtures"
+  [[ "$output" == *"AIRLOCK_VALIDATOR_JOBS=0 is not 1-99"* ]]
 }
