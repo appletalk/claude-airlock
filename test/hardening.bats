@@ -94,6 +94,15 @@ def admitted(level, opt):
             return True
     return False
 assert all(a["index"] in (1, 2) and a["op"] in ("SCMP_CMP_EQ", "SCMP_CMP_MASKED_EQ") for r in rules for a in r["args"])
+# Structure, so the sampled values below are a proof: masks look at bits 0-31 only and require
+# bits 9-31 clear (the kernel keeps the low 32; levels and TCP options stay below 512), and an EQ
+# compares a value below 2^32 (all 64 bits must then match it exactly).
+for r in rules:
+    for c in r["args"]:
+        if c["op"] == "SCMP_CMP_MASKED_EQ":
+            assert c["value"] >> 32 == 0 and c["value"] & 0xFFFFFE00 == 0xFFFFFE00 and c["valueTwo"] < 512, f"mask {c}"
+        else:
+            assert c["value"] < 512, f"EQ {c}"
 hi = [0, 1 << 32, 0xFFFFFFFF00000000, 1 << 63]
 low = lambda x: x & 0xFFFFFFFF
 bad = [(l, o) for l in list(range(0, 1100)) for o in range(0, 300) if admitted(l, o) and low(l) == 6 and low(o) == 31]

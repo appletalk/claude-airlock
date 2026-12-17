@@ -178,9 +178,11 @@ The profile also closes kernel interfaces nothing in the box uses:
 - `setsockopt` refuses `TCP_ULP` (ENOSYS): no kernel TLS or any other upper-layer protocol can
   be attached to a TCP socket. A ULP runs kernel code on the socket's data path, and kTLS had a
   page-cache write bug reachable from any unprivileged process once the `tls` module was loaded
-  (CVE-2026-145930); nothing in the box needs one. The rules match the low 32 bits of the
-  level and option name, the part the kernel keeps of its `int` arguments, so high bits
-  can't dodge them; levels from 512 up (no such level exists) are refused too.
+  (CVE-2026-145930); nothing in the box needs one. The rules match the low 32 bits of
+  the level and option name, the part the kernel keeps of its `int` arguments, so high bits
+  can't dodge them; `IPPROTO_TCP` itself must match exactly, and levels from 512 up (no such
+  level exists on x86_64 or aarch64) are refused too. MIPS numbers `SOL_SOCKET` 0xffff, so
+  socket options would be refused there: the profile is checked on x86_64 only.
 - On x86_64 (the only architecture this is checked on), i386 and x32 syscalls kill the
   process. `socketcall` hides its arguments from seccomp, and the compat layer is attack
   surface of its own.

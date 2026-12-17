@@ -1091,7 +1091,7 @@
           "op": "SCMP_CMP_MASKED_EQ"
         }
       ],
-      "comment": "airlock: setsockopt levels below 512 except IPPROTO_TCP, by the low 32 bits the kernel keeps (an int argument: high bits are dropped, so a mask over bits 0-31 can't be dodged)"
+      "comment": "airlock: setsockopt levels 0-3 (low 32 bits, all the kernel keeps of its int level); IPPROTO_TCP (6) has its own rules, 512 and up nothing"
     },
     {
       "names": [
@@ -1106,7 +1106,7 @@
           "op": "SCMP_CMP_MASKED_EQ"
         }
       ],
-      "comment": "airlock: setsockopt levels below 512 except IPPROTO_TCP, by the low 32 bits the kernel keeps (an int argument: high bits are dropped, so a mask over bits 0-31 can't be dodged)"
+      "comment": "airlock: setsockopt levels 4-5 (low 32 bits, all the kernel keeps of its int level); IPPROTO_TCP (6) has its own rules, 512 and up nothing"
     },
     {
       "names": [
@@ -1121,7 +1121,7 @@
           "op": "SCMP_CMP_MASKED_EQ"
         }
       ],
-      "comment": "airlock: setsockopt levels below 512 except IPPROTO_TCP, by the low 32 bits the kernel keeps (an int argument: high bits are dropped, so a mask over bits 0-31 can't be dodged)"
+      "comment": "airlock: setsockopt levels 7-7 (low 32 bits, all the kernel keeps of its int level); IPPROTO_TCP (6) has its own rules, 512 and up nothing"
     },
     {
       "names": [
@@ -1136,7 +1136,7 @@
           "op": "SCMP_CMP_MASKED_EQ"
         }
       ],
-      "comment": "airlock: setsockopt levels below 512 except IPPROTO_TCP, by the low 32 bits the kernel keeps (an int argument: high bits are dropped, so a mask over bits 0-31 can't be dodged)"
+      "comment": "airlock: setsockopt levels 8-15 (low 32 bits, all the kernel keeps of its int level); IPPROTO_TCP (6) has its own rules, 512 and up nothing"
     },
     {
       "names": [
@@ -1151,7 +1151,7 @@
           "op": "SCMP_CMP_MASKED_EQ"
         }
       ],
-      "comment": "airlock: setsockopt levels below 512 except IPPROTO_TCP, by the low 32 bits the kernel keeps (an int argument: high bits are dropped, so a mask over bits 0-31 can't be dodged)"
+      "comment": "airlock: setsockopt levels 16-31 (low 32 bits, all the kernel keeps of its int level); IPPROTO_TCP (6) has its own rules, 512 and up nothing"
     },
     {
       "names": [
@@ -1166,7 +1166,7 @@
           "op": "SCMP_CMP_MASKED_EQ"
         }
       ],
-      "comment": "airlock: setsockopt levels below 512 except IPPROTO_TCP, by the low 32 bits the kernel keeps (an int argument: high bits are dropped, so a mask over bits 0-31 can't be dodged)"
+      "comment": "airlock: setsockopt levels 32-63 (low 32 bits, all the kernel keeps of its int level); IPPROTO_TCP (6) has its own rules, 512 and up nothing"
     },
     {
       "names": [
@@ -1181,7 +1181,7 @@
           "op": "SCMP_CMP_MASKED_EQ"
         }
       ],
-      "comment": "airlock: setsockopt levels below 512 except IPPROTO_TCP, by the low 32 bits the kernel keeps (an int argument: high bits are dropped, so a mask over bits 0-31 can't be dodged)"
+      "comment": "airlock: setsockopt levels 64-127 (low 32 bits, all the kernel keeps of its int level); IPPROTO_TCP (6) has its own rules, 512 and up nothing"
     },
     {
       "names": [
@@ -1196,7 +1196,7 @@
           "op": "SCMP_CMP_MASKED_EQ"
         }
       ],
-      "comment": "airlock: setsockopt levels below 512 except IPPROTO_TCP, by the low 32 bits the kernel keeps (an int argument: high bits are dropped, so a mask over bits 0-31 can't be dodged)"
+      "comment": "airlock: setsockopt levels 128-255 (low 32 bits, all the kernel keeps of its int level); IPPROTO_TCP (6) has its own rules, 512 and up nothing"
     },
     {
       "names": [
@@ -1211,7 +1211,7 @@
           "op": "SCMP_CMP_MASKED_EQ"
         }
       ],
-      "comment": "airlock: setsockopt levels below 512 except IPPROTO_TCP, by the low 32 bits the kernel keeps (an int argument: high bits are dropped, so a mask over bits 0-31 can't be dodged)"
+      "comment": "airlock: setsockopt levels 256-511 (low 32 bits, all the kernel keeps of its int level); IPPROTO_TCP (6) has its own rules, 512 and up nothing"
     },
     {
       "names": [
@@ -1232,7 +1232,7 @@
           "op": "SCMP_CMP_MASKED_EQ"
         }
       ],
-      "comment": "airlock: IPPROTO_TCP options below 128 except TCP_ULP (31): no kernel TLS or other upper-layer protocol from a box (CVE-2026-145930 class); level matched exactly"
+      "comment": "airlock: IPPROTO_TCP (level matched exactly, all 64 bits) options 0-15 (low 32 bits); TCP_ULP (31) never: no kernel TLS or other ULP from a box"
     },
     {
       "names": [
@@ -1253,7 +1253,7 @@
           "op": "SCMP_CMP_MASKED_EQ"
         }
       ],
-      "comment": "airlock: IPPROTO_TCP options below 128 except TCP_ULP (31): no kernel TLS or other upper-layer protocol from a box (CVE-2026-145930 class); level matched exactly"
+      "comment": "airlock: IPPROTO_TCP (level matched exactly, all 64 bits) options 16-23 (low 32 bits); TCP_ULP (31) never: no kernel TLS or other ULP from a box"
     },
     {
       "names": [
@@ -1274,7 +1274,7 @@
           "op": "SCMP_CMP_MASKED_EQ"
         }
       ],
-      "comment": "airlock: IPPROTO_TCP options below 128 except TCP_ULP (31): no kernel TLS or other upper-layer protocol from a box (CVE-2026-145930 class); level matched exactly"
+      "comment": "airlock: IPPROTO_TCP (level matched exactly, all 64 bits) options 24-27 (low 32 bits); TCP_ULP (31) never: no kernel TLS or other ULP from a box"
     },
     {
       "names": [
@@ -1295,7 +1295,7 @@
           "op": "SCMP_CMP_MASKED_EQ"
         }
       ],
-      "comment": "airlock: IPPROTO_TCP options below 128 except TCP_ULP (31): no kernel TLS or other upper-layer protocol from a box (CVE-2026-145930 class); level matched exactly"
+      "comment": "airlock: IPPROTO_TCP (level matched exactly, all 64 bits) options 28-29 (low 32 bits); TCP_ULP (31) never: no kernel TLS or other ULP from a box"
     },
     {
       "names": [
@@ -1316,7 +1316,7 @@
           "op": "SCMP_CMP_MASKED_EQ"
         }
       ],
-      "comment": "airlock: IPPROTO_TCP options below 128 except TCP_ULP (31): no kernel TLS or other upper-layer protocol from a box (CVE-2026-145930 class); level matched exactly"
+      "comment": "airlock: IPPROTO_TCP (level matched exactly, all 64 bits) options 30-30 (low 32 bits); TCP_ULP (31) never: no kernel TLS or other ULP from a box"
     },
     {
       "names": [
@@ -1337,7 +1337,7 @@
           "op": "SCMP_CMP_MASKED_EQ"
         }
       ],
-      "comment": "airlock: IPPROTO_TCP options below 128 except TCP_ULP (31): no kernel TLS or other upper-layer protocol from a box (CVE-2026-145930 class); level matched exactly"
+      "comment": "airlock: IPPROTO_TCP (level matched exactly, all 64 bits) options 32-63 (low 32 bits); TCP_ULP (31) never: no kernel TLS or other ULP from a box"
     },
     {
       "names": [
@@ -1358,7 +1358,7 @@
           "op": "SCMP_CMP_MASKED_EQ"
         }
       ],
-      "comment": "airlock: IPPROTO_TCP options below 128 except TCP_ULP (31): no kernel TLS or other upper-layer protocol from a box (CVE-2026-145930 class); level matched exactly"
+      "comment": "airlock: IPPROTO_TCP (level matched exactly, all 64 bits) options 64-127 (low 32 bits); TCP_ULP (31) never: no kernel TLS or other ULP from a box"
     },
     {
       "names": [

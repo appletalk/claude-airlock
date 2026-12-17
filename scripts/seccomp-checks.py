@@ -66,7 +66,8 @@ for lvl, opt, what in ((SOL_TCP, TCP_ULP, "setsockopt(TCP_ULP)"),
                        (SOL_TCP, TCP_ULP | (1 << 32), "setsockopt(TCP_ULP | 1<<32)"),
                        (SOL_TCP | (1 << 32), TCP_ULP | (1 << 32), "setsockopt(both | 1<<32)")):
     refused(what, 54, _tcp.fileno(), lvl, opt, ctypes.cast(_ulp, ctypes.c_void_p).value, 4)
-refused("setsockopt(level 512)", 54, _tcp.fileno(), 512, 1, ctypes.addressof(ctypes.c_int(1)), 4)
+_one = ctypes.c_int(1)
+refused("setsockopt(level 512)", 54, _tcp.fileno(), 512, 1, ctypes.addressof(_one), 4)
 _tcp.close()
 killed("x32 socket(AF_ALG)", lambda: sc(0x40000000 | 41, AF_ALG, SEQPACKET, 0))
 
