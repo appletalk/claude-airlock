@@ -1175,6 +1175,17 @@ S
     ! grep -q -- "--clean" "$LOG" || false
 }
 
+@test "agent update at a terminal: an install that touches the terminal doesn't stop (and hang) the update" {
+    command -v script >/dev/null || skip "script (util-linux) is not installed"
+    side_by_side_stubs
+    # machinectl switches a terminal stdin to raw mode: the stub does the same when it has one
+    sed -i 's|^echo "machinectl \$\*" >> "\$LOG"; export STUB_AS="\$3"$|&; if [ -t 0 ]; then stty -echo; stty echo; fi|' "$T/bin/machinectl"
+    grep -q 'stty -echo' "$T/bin/machinectl"
+    rc=0; PAUSE=0.1 HOME="$H" timeout 30 script -qec "$O update" /dev/null > "$T/out" 2>&1 || rc=$?
+    [ "$rc" = 0 ] || { echo "exit $rc"; cat "$T/out"; return 1; }
+    grep -q "agent-guard has it" "$T/out"
+}
+
 @test "agent-web's and agent-guard's managers: the same sandbox as agent's, their own root-owned airlock config" {
     for u in agent-web:1101 agent-guard:1102; do
         n=${u#*:} u=${u%:*}

@@ -1878,7 +1878,10 @@ case "$cmd" in
         # The users install side by side (separate accounts, separate image stores; each runs
         # its own checks), each one's output held in a private directory and printed whole, in
         # the usual order, once it is done. Each in its own process group (set -m), so an
-        # interrupt stops every install, as it stops the one in the foreground of a serial run.
+        # interrupt stops every install's local side (machinectl, orun), as it stops the one in the
+        # foreground of a serial run; an operator killed outright (SIGKILL) leaves them running.
+        # stdin is /dev/null: a job in a background group that touches the terminal (machinectl
+        # puts a terminal stdin into raw mode) is stopped by the kernel, and the wait would hang.
         failed=() users=() pids=()
         held="$(mktemp -d)" || die "no temporary directory for the installs' output"
         # shellcheck disable=SC2064  # $held now: the trap outlives this block's variables
@@ -1887,7 +1890,7 @@ case "$cmd" in
         for AS in "$AGENT" $WEB $GUARD $AUDITOR; do
             users+=("$AS")
             if [ "$AS" != "$AGENT" ] && ! getent passwd "$AS" >/dev/null; then pids+=(""); continue; fi
-            orun /bin/bash "$INBOX/airlock/install-bundle.sh" > "$held/$AS" 2>&1 &
+            orun /bin/bash "$INBOX/airlock/install-bundle.sh" < /dev/null > "$held/$AS" 2>&1 &
             pids+=("$!")
         done
         set +m
