@@ -421,7 +421,7 @@ nothing_installed() { [ ! -e "$R/usr/local/bin/runsc" ] && [ ! -e "$S" ]; }
         [ "$status" -eq 10 ] || { echo "$name: $output"; return 1; }
         run "$U"
         [ "$status" -eq 0 ] || { echo "$name: $output"; return 1; }
-        [[ "$output" == *"does not read as a release: replacing it with the signed release-20261214.0"* ]] || { echo "$output"; return 1; }
+        [[ "$output" == *"does not read as a release: the signed release-20261214.0 replaces it"* ]] || { echo "$output"; return 1; }
         grep -qx 'release release-20261214.0' "$S" && grep -qx 'source signed' "$S"
     done
 }
@@ -511,4 +511,61 @@ nothing_installed() { [ ! -e "$R/usr/local/bin/runsc" ] && [ ! -e "$S" ]; }
     run "$U"
     [ "$status" -ne 0 ]; [[ "$output" == *"older than the release suite's 20261214.3"* ]] || { echo "$output"; return 1; }
     nothing_installed
+}
+
+@test "a package of the right size with other content is refused" {
+    publish 20261214.0
+    d="$G/pool/20261214.0/binary-amd64/runsc.deb"
+    printf 'X' | dd of="$d" bs=1 seek=600 conv=notrunc 2>/dev/null
+    [ "$(stat -c %s "$d")" = "$(awk '$1 == "Size:" { v = $2 } END { print v }' "$G/dists/release/main/binary-amd64/Packages")" ]
+    run "$U"
+    [ "$status" -ne 0 ]; [[ "$output" == *"package does not match the signed index"* ]] || { echo "$output"; return 1; }
+    nothing_installed
+}
+
+@test "all of it or none: a package without the shim or the helpers is refused; a helper no longer shipped is removed" {
+    publish 20261214.0
+    "$U" >/dev/null
+    echo old > "$R/usr/local/bin/gvisor-bin/oldhelper"
+    w="$T/pkg3"; mkdir -p "$w/usr/bin"
+    printf '#!/bin/sh\necho "runsc version release-20261215.0"\n' > "$w/usr/bin/runsc"; chmod 0755 "$w/usr/bin/runsc"
+    mkdir -p "$G/pool/20261215.0/binary-amd64"
+    d="$G/pool/20261215.0/binary-amd64/runsc.deb"
+    tar -cf "$d" -C "$w" .
+    printf 'Package: runsc\nVersion: 20261215.0\nFilename: pool/20261215.0/binary-amd64/runsc.deb\nSize: %s\nSHA256: %s\n' "$(stat -c %s "$d")" "$(sha256sum < "$d" | cut -d' ' -f1)" > "$G/dists/release/main/binary-amd64/Packages"
+    sign "Thu, 17 Dec 2026 10:00:00 +0000"
+    run "$U"
+    [ "$status" -ne 0 ]; [[ "$output" == *"lacks runsc, its shim or the gvisor-bin/ helpers"* ]] || { echo "$output"; return 1; }
+    grep -qx 'release release-20261214.0' "$S"
+    grep -q 'shim 20261214.0' "$R/usr/local/bin/containerd-shim-runsc-v1"
+    publish 20261215.0 "Thu, 17 Dec 2026 11:00:00 +0000"
+    run "$U"
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"removed gvisor-bin/oldhelper"* ]] || { echo "$output"; return 1; }
+    [ ! -e "$R/usr/local/bin/gvisor-bin/oldhelper" ] && [ -e "$R/usr/local/bin/gvisor-bin/gvisor_sentry" ]
+}
+
+@test "--unsigned: never back to an older release; the same files leave a signed record alone" {
+    publish 20261214.0
+    "$U" >/dev/null
+    before="$(sha256sum < "$S")"
+    # the bucket's tarball holding exactly the installed files
+    w="$T/same"; mkdir -p "$w"; cp -a "$R/usr/local/bin/." "$w/"
+    rel="$G/release/latest/x86_64"
+    tar --zstd -cf "$rel/gvisor.tar.zstd" -C "$w" runsc containerd-shim-runsc-v1 gvisor-bin
+    (cd "$rel" && sha512sum gvisor.tar.zstd > gvisor.tar.zstd.sha512)
+    run "$U" --unsigned
+    [ "$status" -eq 0 ]; [[ "$output" == *"from the signed package: nothing installed, nothing recorded"* ]] || { echo "$output"; return 1; }
+    [ "$(sha256sum < "$S")" = "$before" ]
+    tarball release-20250101.0
+    run "$U" --unsigned
+    [ "$status" -ne 0 ]; [[ "$output" == *"is release-20250101.0, older than the recorded release-20261214.0"* ]] || { echo "$output"; return 1; }
+    [ "$(sha256sum < "$S")" = "$before" ]
+}
+
+@test "a failed verification shows what gpg said" {
+    SIGHOW=EXPKEYSIG publish 20261214.0
+    run "$U"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"gpg said (exit 0):"*"[GNUPG:] EXPKEYSIG"* ]] || { echo "$output"; return 1; }
 }

@@ -417,6 +417,7 @@ proc() {  # proc <pid> <exe target>: a process running that file
 #!/bin/bash
 while [ $# -gt 0 ]; do case "$1" in -C) d=$2; shift ;; esac; shift; done
 printf '#!/bin/sh\nprintf "bad\\033[2J\\007end\\n" >&2\nexit 1\n' > "$d/runsc"; chmod 0700 "$d/runsc"
+mkdir -p "$d/gvisor-bin"; echo s > "$d/containerd-shim-runsc-v1"; echo h > "$d/gvisor-bin/helper"
 EOF
     run "$U"
     [ "$status" -eq 1 ]; [[ "$output" == *"reports no version (bad[2Jend)"* ]] || { echo "$output" | od -c | head; return 1; }
@@ -468,6 +469,7 @@ EOF
 #!/bin/bash
 while [ $# -gt 0 ]; do case "$1" in -C) d=$2; shift ;; esac; shift; done
 printf '#!/bin/sh\necho >&2\necho "  " >&2\nexit 1\n' > "$d/runsc"; chmod 0700 "$d/runsc"
+mkdir -p "$d/gvisor-bin"; echo s > "$d/containerd-shim-runsc-v1"; echo h > "$d/gvisor-bin/helper"
 EOF
     run "$U"
     [ "$status" -eq 1 ]; [[ "$output" == *"reports no version; nothing installed"* ]] || { echo "$output"; return 1; }

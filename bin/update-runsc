@@ -20,9 +20,12 @@
 # and is kept beside the record); the signed text names the package index's sha256, the index
 # names the package's (runsc.deb), and runsc, its shim and the gvisor-bin/ helpers are taken
 # out of that package (nothing else in it is used, and none of its scripts run). The unpacked
-# runsc must report the version the signed index named. An index older than the last one seen,
-# or a release older than the installed one, stops the run: a replayed index would otherwise
-# bring back a release with known holes. An unchanged upstream costs a few small downloads.
+# runsc must report the version the signed index named. An index older than the one of the
+# last signed install, or a release older than the recorded one, stops the run: a replayed
+# index would otherwise bring back a release with known holes (an index that simply stops
+# changing can't be told from a quiet upstream). A second signature by any other key, as
+# upstream might add to change keys, is refused too: that needs a change here, to a new pinned
+# fingerprint. An unchanged upstream costs a few small downloads.
 #
 # Unsigned, on request (--unsigned): the tarball from the release bucket, never the loose
 # binaries (upstream stopped publishing those while the tarball kept moving; fetching them
@@ -174,8 +177,8 @@ fi
 trap 'rm -rf "$tmp"; find "$DEST" -name "*.update-runsc.$$" -delete 2>/dev/null || true' EXIT
 
 # get <url> <file under $tmp>: https only, redirects too; nothing of the caller's curl config.
-# Small files are capped at 1 MiB, the package and the tarball at 512 MiB: nothing is read
-# before it is checked, but it is written first.
+# Small files are capped at 1 MiB, the package and the tarball at 512 MiB: a download is
+# written in full before anything checks it.
 get() { curl 9>&- -q -fsSL --proto '=https' --proto-redir '=https' --retry 3 --max-filesize "${3:-1048576}" -o "$tmp/$2" "$1"; }
 fetch() { get "$URL/$1" "$1" "${2:-}" || die "could not fetch $1 from $URL"; }
 BIG=536870912
@@ -223,14 +226,16 @@ signed_suite() {
     fi
     # One pass: gpg checks the signature and writes out the text it covers, so what is read
     # below is what was verified. Its status lines: exactly one signature, good, and
-    # VALIDSIG <signing key> ... <primary key> with the pinned key as the primary; no revoked,
-    # expired or bad signature, and no error, beside it.
+    # VALIDSIG <signing key> ... <primary key> with the pinned key as both (it has no subkeys;
+    # one slipped in beside it would not sign for it); no revoked, expired or bad signature,
+    # and no error, beside it.
     gpg 9>&- --batch --quiet --no-autostart --status-fd 3 --output "$tmp/$suite.Release" --decrypt "$tmp/$suite.InRelease" 3> "$tmp/$suite.status" 2>/dev/null || rc=$?
     awk -v f="$FPR" '$1 != "[GNUPG:]" { next }
-        $2 == "VALIDSIG" { n++; if ($NF == f) ok = 1 }
+        $2 == "VALIDSIG" { n++; if ($3 == f && $NF == f) ok = 1 }
         $2 == "GOODSIG" { good++ }
         $2 ~ /^(REVKEYSIG|EXPKEYSIG|EXPSIG|BADSIG|ERRSIG|ERROR|FAILURE|NODATA)$/ { bad = 1 }
         END { exit !(ok && n == 1 && good == 1 && !bad) }' "$tmp/$suite.status" && [ "$rc" = 0 ] && [ -f "$tmp/$suite.Release" ] \
+        || { echo "update-runsc: gpg said (exit $rc):" >&2; tr -cd '[:print:]\n' < "$tmp/$suite.status" | head -n 20 | sed 's/^/    /' >&2; false; } \
         || die "InRelease from $url is not validly signed by $FPR$([ "$fresh" = 1 ] || echo " (if upstream has re-issued its key, remove $KEY and run again: the new one must have the same fingerprint)"); nothing installed"
     # It must be this suite's index (the key signs every suite), with a date.
     [ "$(awk '$1 == "Suite:" { print $2; n++ } END { if (n != 1) print "?" }' "$tmp/$suite.Release")" = "$suite" ] \
@@ -341,7 +346,7 @@ else
             echo "up to date: the installed $installed (not verified by signature) is newer than the latest signed release, $signed_rel; the next signed release replaces it"
             exit 0
         fi
-        echo "update-runsc: the installed $recorded was not verified by signature and does not read as a release: replacing it with the signed $signed_rel" >&2
+        echo "update-runsc: the installed $recorded was not verified by signature and does not read as a release: the signed $signed_rel replaces it" >&2
     fi
     if [ "$mode" = check ]; then
         if [ -n "$installed" ] && [ "$signed_rel" = "$installed" ]; then echo "the installed $installed was not verified by signature: the signed release is waiting ($cmd)"
@@ -380,14 +385,18 @@ while IFS= read -r -d '' p; do
     fi
     files+=("$rel")
 done < <(find "$tmp/new" -mindepth 1 -print0)
-[ -f "$tmp/new/runsc" ] || die "the $what has no runsc; nothing installed"
+# All of it or none: a runsc without its shim or its helpers would leave the old ones in place
+# beside it, under a record that names the new release.
+if ! { [ -f "$tmp/new/runsc" ] && [ -f "$tmp/new/containerd-shim-runsc-v1" ] && compgen -G "$tmp/new/gvisor-bin/*" >/dev/null; }; then
+    die "the $what lacks runsc, its shim or the gvisor-bin/ helpers; nothing installed"
+fi
 
 # The new release's name, from the new binary, run as nobody: a checksum shows the download is
 # intact, not whose it is, so it doesn't run as root before it is installed (signed or not). A copy of runsc alone
 # is reachable for nobody (the unpacked tree stays root's).
 mkdir -m 0755 "$tmp/ver" && cp "$tmp/new/runsc" "$tmp/ver/runsc" && chmod 0755 "$tmp/ver/runsc"
 chmod 0711 "$tmp"
-ver="$(cd / && setpriv 9>&- --reuid=65534 --regid=65534 --clear-groups --no-new-privs "$tmp/ver/runsc" --version 2>"$tmp/ver.err")" || ver=""
+ver="$(cd / && setsid -w setpriv 9>&- --reuid=65534 --regid=65534 --clear-groups --no-new-privs "$tmp/ver/runsc" --version </dev/null 2>"$tmp/ver.err")" || ver=""
 candidate="$(awk '/^runsc version/ { print $3; exit }' <<< "$ver")"   # (no head: pipefail and SIGPIPE)
 if ! [[ "$candidate" =~ ^[A-Za-z0-9._-]+$ ]]; then
     # its last line, printable characters only (it is the downloaded binary's text)
@@ -397,6 +406,11 @@ if ! [[ "$candidate" =~ ^[A-Za-z0-9._-]+$ ]]; then
 fi
 if [ "$unsigned" = 0 ] && [ "$candidate" != "$signed_rel" ]; then
     die "the unpacked runsc says it is $candidate, the signed index named $signed_rel; nothing installed"
+fi
+# --unsigned never goes back: a tarball naming an older release than the recorded one (a stale
+# "latest") is refused. Its name is its own word, so this catches a mistake, not an attack.
+if [ "$unsigned" = 1 ] && [ -n "$recorded" ] && wellformed "$recorded" && older "$candidate" "$recorded"; then
+    die "the bucket's tarball is $candidate, older than the recorded $recorded; nothing installed"
 fi
 
 new_state="$tmp/state"
@@ -414,6 +428,11 @@ for rel in "${files[@]}"; do
     [ -n "$installed" ] && [ -f "$DEST/$rel" ] && cmp -s "$tmp/new/$rel" "$DEST/$rel" || same=0
 done
 install -d -m 0755 "$(dirname "$STATE")" "$(dirname "$LOG")"
+if [ "$same" = 1 ] && [ "$candidate" = "$installed" ] && [ "$unsigned" = 1 ] && [ "$was" = signed ]; then
+    # the files in place came from the signed package: the record of that stands
+    echo "already on $candidate, from the signed package: nothing installed, nothing recorded"
+    exit 0
+fi
 if [ "$same" = 1 ] && [ "$candidate" = "$installed" ]; then
     install -m 0644 "$new_state" "$STATE.new" && mv -f "$STATE.new" "$STATE"
     printf '%s  %s: a new %s with the same files, its checksum recorded%s\n' "$(date -Is)" "$candidate" "$what" "$([ "$unsigned" = 1 ] && echo " (unsigned)" || echo " (signed)")" >> "$LOG"
@@ -434,6 +453,11 @@ for rel in "${files[@]}"; do
     install -m 0755 "$tmp/new/$rel" "$dst.update-runsc.$$"
     mv -f "$dst.update-runsc.$$" "$dst"
 done
+# A helper this release no longer ships must not stay beside the new ones.
+while IFS= read -r -d '' old; do
+    rel="${old#"$DEST/"}"
+    [[ " ${files[*]} " == *" $rel "* ]] || { rm -f -- "$old"; echo "removed $rel (not in $candidate)"; }
+done < <(find "$DEST/gvisor-bin" -maxdepth 1 -type f ! -name '*.update-runsc.*' -print0 2>/dev/null)
 install -m 0644 "$new_state" "$STATE.new" && mv -f "$STATE.new" "$STATE"
 note="$([ "$unsigned" = 1 ] && echo " (unsigned: checksum only)" || echo " (signed)")"
 if [ -n "$recorded" ] && [ -z "$installed" ]; then note="$note (reinstalled: the files no longer matched the record)"
