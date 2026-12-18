@@ -1252,10 +1252,16 @@ _airlock_socket_check() {
   me="$(id -u)"; owner="$(stat -c %u "$c")"
   if [ "$kind" = proxy ] && [ "$owner" = "$me" ] && [ "$me" != 0 ]; then
     # The proxy's socket, handed to you by the proxy. Only root may have put it here: its
-    # directory must be one you cannot write (asked of the kernel, so an ACL counts); that
-    # it and every directory above are root's is checked below, as for any socket.
+    # directory must be one you cannot write; that it and every directory above are root's,
+    # with no group or other write bit (an ACL's mask shows there), is checked below, as
+    # for any socket. And it must be yours alone: as its owner you could open its mode to
+    # others, and the box is given the file itself, past the directory that keeps them out.
     if [ -w "$(dirname "$c")" ]; then
       echo "'$c' is owned by you in a directory you can write; a proxy socket of yours must be in a directory only root writes (no override)" >&2
+      return 1
+    fi
+    if [ -n "$(find "$c" -maxdepth 0 -perm /077 -print)" ]; then
+      echo "'$c' is owned by you and open to others (mode $(stat -c %a "$c")); a proxy socket of yours must be yours alone, 0600 and no ACL (no override)" >&2
       return 1
     fi
   else
