@@ -20,15 +20,20 @@ AIRLOCK_RUNTIME=runsc
 The launcher refuses to start the box (it never falls back to the engine's own runtime) when:
 
 - the engine isn't podman, or the project's egress posture isn't `proxy`;
-- `/usr/local/bin/runsc` (`AIRLOCK_RUNSC`) is missing, or not a regular file only root owns and
-  writes, in a directory only root writes (`sudo update-runsc` installs it so);
+- `/usr/local/bin/runsc` (`AIRLOCK_RUNSC`, an absolute path) is missing, or not root's alone:
+  the file, every file and directory under `gvisor-bin/` beside it (gVisor's helpers, which runsc
+  runs), and every directory from it up to `/` must be owned by root and writable by root alone
+  (a sticky directory excepted). `sudo update-runsc` installs it so. The resolved path is what
+  podman gets, so a link on the way, re-pointed later, changes nothing. With agent users, set
+  `AIRLOCK_RUNSC` in their root-owned config along with `AIRLOCK_RUNTIME`, so it can't come from
+  the environment;
 - `kernel.yama.ptrace_scope` is 2 or 3 (below).
 
 The box runs with these runsc flags:
 
 | Flag | Why |
 |---|---|
-| `ignore-cgroups` | rootless runsc can't set up cgroups through systemd: the box has no process or memory limit of its own (`AIRLOCK_PIDS_LIMIT` and `AIRLOCK_MEMORY` don't apply; an agent user's slice limits do), and it lives in the launcher's cgroup, so it ends with its session |
+| `ignore-cgroups` | rootless runsc can't set up cgroups through systemd: the box has no process or memory limit of its own (`AIRLOCK_PIDS_LIMIT` and `AIRLOCK_MEMORY` don't apply; an agent user's slice limits do) |
 | `network=none` | gVisor's own loopback; rootless runsc can't enter the network namespace podman makes |
 | `host-uds=open` | the proxy's Unix socket, bind-mounted, is reachable from the box |
 | `directfs=false` | gVisor's kernel (the sentry) gets no access to host files: a separate process (the gofer) serves them. With directfs on, the sentry opens host files itself and holds file capabilities for it; off, it runs as a uid of its own with no capabilities |
@@ -47,8 +52,9 @@ is refused inside the box. The socket has to be the client's own (airlock-envoy:
 client`); the launcher accepts such a proxy socket when it is the caller's alone in a directory
 only root writes ([configuration.md](configuration.md#the-socket-rule)).
 
-`airlock doctor` checks all of it and starts a throwaway box under gVisor, which has to report
-gVisor's kernel (`uname -r` ending in `-gvisor`), not the host's.
+`airlock doctor` checks the same requirements and starts a throwaway box under gVisor, which has
+to report gVisor's kernel (`uname -r` ending in `-gvisor`), refuse `unshare` (the seccomp profile
+in force inside gVisor) and fail to write a read-only bind.
 
 ## Install and update
 

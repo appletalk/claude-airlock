@@ -140,7 +140,8 @@ Files the toolkit owns aren't edited locally: changes come with a toolkit update
 never updates on its own, because an update replaces the runtime under running boxes (stop the
 sessions, then `sudo update-runsc`). `runsc off` installs none; `external runsc` says your config
 repo provides it. Either way apply pauses on a runsc anyone but root can write.
-Boxes don't run under it yet: [gvisor.md](gvisor.md) has the plan and the benchmark to run first.
+Boxes run under it only where an agent's config sets `AIRLOCK_RUNTIME=runsc` (with `AIRLOCK_RUNSC`):
+[gvisor.md](gvisor.md#running-boxes-under-gvisor).
 
 ### The clipboard
 

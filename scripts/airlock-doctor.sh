@@ -211,11 +211,14 @@ case "$RUNTIME" in
     hdr "gVisor (AIRLOCK_RUNTIME=runsc)"
     _rok=1
     if [ "$ENGINE" != podman ]; then bad "gVisor runs under rootless podman here, not $ENGINE: every launch is refused"; _rok=0; fi
-    case "$EGRESS_MODE" in proxy|"proxy "*) ;; *) bad "gVisor needs the proxy posture; AIRLOCK_EGRESS_MODE is '${EGRESS_MODE:-minimal}' (a project on the proxy still launches)" ;; esac
-    if [ -f "$RUNSC" ] && [ ! -L "$RUNSC" ] && [ "$(stat -c %u "$RUNSC")" = 0 ] && [ -z "$(find "$RUNSC" -maxdepth 0 -perm /022 -print)" ]; then
-      ok "$RUNSC: root's alone ($("$RUNSC" --version 2>/dev/null | head -n 1))"
+    case "$EGRESS_MODE" in proxy|"proxy "*) ;; *) warn "gVisor needs the proxy posture, and the default here is '${EGRESS_MODE:-minimal}': only projects set to the proxy launch" ;; esac
+    # shellcheck disable=SC1091  # linted on its own (Makefile SHELL_SCRIPTS)
+    source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/runsc-check.sh"
+    if _rc="$(airlock_runsc_check "$RUNSC" 2>&1)"; then
+      RUNSC="$_rc"
+      ok "$RUNSC, its helpers and every directory up to / are root's alone ($("$RUNSC" --version 2>/dev/null | head -n 1))"
     else
-      bad "$RUNSC is missing, or not a regular file only root owns and writes (sudo update-runsc)"; _rok=0
+      bad "runsc: $_rc (sudo update-runsc installs it so); every launch is refused"; _rok=0
     fi
     _ps="$(sysctl -n kernel.yama.ptrace_scope 2>/dev/null || cat /proc/sys/kernel/yama/ptrace_scope 2>/dev/null || true)"
     case "${_ps:-0}" in
@@ -223,19 +226,38 @@ case "$RUNTIME" in
       *) bad "kernel.yama.ptrace_scope is $_ps: gVisor with directfs off needs 1 under rootless podman (docs/gvisor.md)"; _rok=0 ;;
     esac
     if [ "$_rok" = 1 ]; then
+      # Three things the box has to show: gVisor's kernel, not the host's; the seccomp profile in
+      # force inside gVisor (oci-seccomp: it refuses unshare); a read-only bind that holds (the
+      # launcher binds git config and hooks read-only inside the read-write workspace).
+      _rof="$(mktemp)"; echo doctor > "$_rof"
+      # shellcheck disable=SC2016  # the script runs in the box, expanded there
       if _k="$("$ENGINE" --runtime "$RUNSC" --runtime-flag ignore-cgroups --runtime-flag network=none \
             --runtime-flag host-uds=open --runtime-flag directfs=false --runtime-flag oci-seccomp \
             run --rm --log-driver none --network none --userns=keep-id:uid=1000,gid=1000 \
             --cap-drop=ALL --security-opt=no-new-privileges \
             --security-opt "seccomp=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../image/seccomp.json" \
-            --entrypoint /bin/sh "$IMAGE" -c 'uname -r' 2>&1)"; then
+            -v "$_rof:/airlock-doctor-ro:ro" --user 1000:1000 \
+            --entrypoint /bin/sh "$IMAGE" -c 'echo "kernel $(uname -r)"
+              if command -v unshare >/dev/null; then unshare -Ur true 2>/dev/null && echo "unshare allowed" || echo "unshare refused"; else echo "unshare missing"; fi
+              (echo x > /airlock-doctor-ro) 2>/dev/null && echo "ro written" || echo "ro held"' 2>&1)"; then
         case "$_k" in
-          *gvisor*) ok "a box under gVisor starts and reports gVisor's kernel ($_k)" ;;
-          *) bad "the box ran, but reported the kernel '$_k', not gVisor's" ;;
+          *"kernel "*gvisor*) ok "a box under gVisor starts and reports gVisor's kernel ($(sed -n 's/^kernel //p' <<< "$_k"))" ;;
+          *) bad "the box ran, but reported the kernel '$(sed -n 's/^kernel //p' <<< "$_k")', not gVisor's" ;;
+        esac
+        case "$_k" in
+          *"unshare refused"*) ok "the box's seccomp profile is in force inside gVisor (unshare refused)" ;;
+          *"unshare missing"*) warn "no unshare in $IMAGE: whether the seccomp profile holds inside gVisor wasn't checked" ;;
+          *) bad "unshare worked in the box: the seccomp profile is NOT in force inside gVisor" ;;
+        esac
+        case "$_k" in
+          *"ro held"*) ok "a read-only bind holds inside gVisor" ;;
+          *) bad "the box wrote to a read-only bind" ;;
         esac
       else
         bad "a box under gVisor did not start:"; printf '%s\n' "$_k" | tail -n 5 | sed 's/^/        /'
       fi
+      [ "$(cat "$_rof")" = doctor ] || bad "the read-only file changed on the host"
+      rm -f "$_rof"
     fi ;;
   *) bad "AIRLOCK_RUNTIME='$RUNTIME' is not runsc (or empty): every launch is refused" ;;
 esac

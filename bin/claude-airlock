@@ -35,7 +35,7 @@ AIRLOCK_ARTIFACT_DIRS="${AIRLOCK_ARTIFACT_DIRS:-.venv node_modules}"  # env-buil
 AIRLOCK_PIDS_LIMIT="${AIRLOCK_PIDS_LIMIT:-4096}"     # cap in-box process count (fork-bomb guard); 0/"" = engine default
 AIRLOCK_MEMORY="${AIRLOCK_MEMORY:-}"                 # host RAM cap, e.g. 8g; empty = no limit (too low breaks real builds)
 AIRLOCK_RUNTIME="${AIRLOCK_RUNTIME:-}"               # the box's runtime: empty = the engine's own; runsc = gVisor (docs/gvisor.md)
-AIRLOCK_RUNSC="${AIRLOCK_RUNSC:-/usr/local/bin/runsc}" # where runsc is: root's alone, in a directory root's alone
+AIRLOCK_RUNSC="${AIRLOCK_RUNSC:-/usr/local/bin/runsc}" # where runsc is: root's alone, as is every directory up to / (lib/runsc-check.sh)
 AIRLOCK_TZ="${AIRLOCK_TZ:-}"                         # the box's timezone, e.g. America/Vancouver; empty = $TZ, else the host's zone
 AIRLOCK_PROTECTED_PATHS="${AIRLOCK_PROTECTED_PATHS:-}" # extra host paths no share or mount may contain (space-separated)
 AIRLOCK_GIT_RO="${AIRLOCK_GIT_RO:-1}"                # 1 = bind the git config and hooks of read-write repos read-only (0 = off)
@@ -3890,8 +3890,7 @@ done
 # and the host's (docs/gvisor.md). Anything that rules it out stops the launch: never a quiet
 # fall back to the engine's own runtime.
 #   ignore-cgroups  rootless runsc can't set up cgroups through systemd; the box has no limits of
-#                   its own (a user slice's still apply) and lives in this process's cgroup, so it
-#                   ends with its session, as a box always does
+#                   its own (a user slice's still apply)
 #   network=none    gVisor's own loopback (rootless runsc can't enter podman's network namespace)
 #   host-uds=open   the proxy's Unix socket, bind-mounted, reachable from the box
 #   directfs=false  gVisor's kernel gets no access to host files; a separate process serves them
@@ -3902,16 +3901,14 @@ case "$AIRLOCK_RUNTIME" in
   "") ;;
   runsc)
     _rwhy=""
-    _rdir="$(dirname "$AIRLOCK_RUNSC")"
+    # shellcheck disable=SC1091  # linted on its own (Makefile SHELL_SCRIPTS)
+    source "$_repo/lib/runsc-check.sh" || exit 1
     if [ "$AIRLOCK_ENGINE" != podman ]; then
       _rwhy="gVisor runs under rootless podman here, not $AIRLOCK_ENGINE"
     elif [ -z "$EGRESS_PROXY" ]; then
       _rwhy="gVisor needs the proxy posture (its network stack has no iptables, so the firewall postures can't come up): airlock egress proxy SOCKET"
-    elif [ ! -f "$AIRLOCK_RUNSC" ] || [ -L "$AIRLOCK_RUNSC" ] || [ "$(stat -c %u "$AIRLOCK_RUNSC" 2>/dev/null)" != 0 ] \
-        || [ -n "$(find "$AIRLOCK_RUNSC" -maxdepth 0 -perm /022 -print 2>/dev/null)" ] \
-        || [ -L "$_rdir" ] || [ "$(stat -c %u "$_rdir" 2>/dev/null)" != 0 ] \
-        || [ -n "$(find "$_rdir" -maxdepth 0 -perm /022 ! -perm -1000 -print 2>/dev/null)" ]; then
-      _rwhy="$AIRLOCK_RUNSC is missing, or not a regular file that only root owns and writes, in a directory only root writes (sudo update-runsc installs it)"
+    elif ! _runsc="$(airlock_runsc_check "$AIRLOCK_RUNSC" 2>&1)"; then
+      _rwhy="$_runsc (sudo update-runsc installs runsc so)"
     else
       # directfs off needs ptrace_scope 0 or 1 under rootless podman (gVisor attaches to its own
       # stub processes; at 2 that is refused, likely a regression upstream): say so, rather than
@@ -3926,7 +3923,7 @@ case "$AIRLOCK_RUNTIME" in
       echo "claude-airlock: AIRLOCK_RUNTIME=runsc: $_rwhy; not launching." >&2
       exit 1
     fi
-    _engine_global=( --runtime "$AIRLOCK_RUNSC" --runtime-flag ignore-cgroups --runtime-flag network=none
+    _engine_global=( --runtime "$_runsc" --runtime-flag ignore-cgroups --runtime-flag network=none
       --runtime-flag host-uds=open --runtime-flag directfs=false --runtime-flag oci-seccomp ) ;;
   *)
     echo "claude-airlock: AIRLOCK_RUNTIME='$AIRLOCK_RUNTIME' is not runsc (or empty, the engine's own); not launching." >&2

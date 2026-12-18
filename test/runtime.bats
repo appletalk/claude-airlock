@@ -28,9 +28,12 @@ STUB
   chmod +x "$STUBBIN/stat" "$STUBBIN/sysctl"
   SD="$BATS_TEST_TMPDIR/svc"; mkdir -p "$SD"; chmod 755 "$SD"; rootdirs "$SD"
   S="$SD/anthropic.sock"; mksock "$S"; owns "$SVC" "$S"
-  # a runsc as update-runsc installs it: root's 0755, in a directory root's 0755
-  RD="$BATS_TEST_TMPDIR/rbin"; mkdir -p "$RD"; chmod 755 "$RD"; rootdirs "$RD"
+  # a runsc as update-runsc installs it: root's 0755, its helpers too, every directory up to /
+  # root's (owners faked by path, so the canonical one)
+  RD="$(readlink -f "$BATS_TEST_TMPDIR")/rbin"; mkdir -p "$RD/gvisor-bin"; chmod 755 "$RD" "$RD/gvisor-bin"; rootdirs "$RD"
   export TEST_RUNSC="$RD/runsc"; printf '#!/bin/sh\n' > "$TEST_RUNSC"; chmod 755 "$TEST_RUNSC"; owns 0 "$TEST_RUNSC"
+  printf 'x\n' > "$RD/gvisor-bin/gvisor_sentry"; chmod 755 "$RD/gvisor-bin/gvisor_sentry"
+  owns 0 "$RD/gvisor-bin"; owns 0 "$RD/gvisor-bin/gvisor_sentry"
   export TEST_EGRESS_MODE=proxy TEST_EGRESS_PROXY="$S"
   # gVisor is podman-only here: under the suite's docker pass too, the runsc cases run podman
   export AIRLOCK_ENGINE_OVERRIDE=podman
@@ -94,34 +97,68 @@ before_run() { engine_args | sed -n '/^run$/q;p'; }
   refute launched
 }
 
-@test "runsc: refused unless runsc is a regular file only root owns and writes, in a directory only root writes" {
-  p="$(mkproj rbin)"
-  # missing
-  TEST_RUNTIME=runsc TEST_RUNSC="$RD/nope" run _launch "$p"
-  [ "$status" -ne 0 ]; [[ "$output" == *"$RD/nope is missing, or not a regular file"* ]] || { echo "$output"; return 1; }
-  # someone else's
+# what a refusal says, and that nothing started
+refused_with() {  # refused_with <text>
+  [ "$status" -ne 0 ] || { echo "launched"; return 1; }
+  [[ "$output" == *"$1"* ]] || { echo "$output"; return 1; }
+  ! launched || { echo "engine ran"; return 1; }
+}
+
+@test "runsc: the path must be absolute and exist" {
+  p="$(mkproj rpath)"
+  TEST_RUNTIME=runsc TEST_RUNSC="$RD/nope" run _launch "$p"; refused_with "'$RD/nope' does not exist"
+  TEST_RUNTIME=runsc TEST_RUNSC="rbin/runsc" run _launch "$p"; refused_with "'rbin/runsc' is not an absolute path"
+}
+
+@test "runsc: the file must be root's alone" {
+  p="$(mkproj rfile)"
   owns 1000 "$TEST_RUNSC"
-  TEST_RUNTIME=runsc run _launch "$p"
-  [ "$status" -ne 0 ]; [[ "$output" == *"not a regular file that only root owns"* ]] || { echo "$output"; return 1; }
-  owns 0 "$TEST_RUNSC"
-  # group-writable
-  chmod 775 "$TEST_RUNSC"
-  TEST_RUNTIME=runsc run _launch "$p"
-  [ "$status" -ne 0 ]; [[ "$output" == *"not a regular file that only root owns"* ]] || { echo "$output"; return 1; }
-  chmod 755 "$TEST_RUNSC"
-  # a link
-  ln -s "$TEST_RUNSC" "$RD/link"; owns 0 "$RD/link"
-  TEST_RUNTIME=runsc TEST_RUNSC="$RD/link" run _launch "$p"
-  [ "$status" -ne 0 ]; [[ "$output" == *"not a regular file"* ]] || { echo "$output"; return 1; }
-  # its directory someone else's, or writable by others
+  TEST_RUNTIME=runsc run _launch "$p"; refused_with "runsc '$TEST_RUNSC' is not root's alone"
+  owns 0 "$TEST_RUNSC"; chmod 775 "$TEST_RUNSC"
+  TEST_RUNTIME=runsc run _launch "$p"; chmod 755 "$TEST_RUNSC"; refused_with "runsc '$TEST_RUNSC' is not root's alone"
+}
+
+@test "runsc: gVisor's helpers beside it must be root's alone, and no link among them" {
+  p="$(mkproj rhelp)"
+  owns 1000 "$RD/gvisor-bin/gvisor_sentry"
+  TEST_RUNTIME=runsc run _launch "$p"; refused_with "gVisor's helper '$RD/gvisor-bin/gvisor_sentry' is not root's alone"
+  owns 0 "$RD/gvisor-bin/gvisor_sentry"; chmod 775 "$RD/gvisor-bin"
+  TEST_RUNTIME=runsc run _launch "$p"; chmod 755 "$RD/gvisor-bin"; refused_with "gVisor's helper '$RD/gvisor-bin' is not root's alone"
+  ln -s /bin/true "$RD/gvisor-bin/extra"
+  TEST_RUNTIME=runsc run _launch "$p"; rm "$RD/gvisor-bin/extra"; refused_with "gVisor's helper '$RD/gvisor-bin/extra' is not a regular file or directory"
+}
+
+@test "runsc: every directory up to / must be root's and writable by root alone" {
+  p="$(mkproj rdirs)"
   owns 1000 "$RD"
-  TEST_RUNTIME=runsc run _launch "$p"
-  [ "$status" -ne 0 ]; [[ "$output" == *"in a directory only root writes"* ]] || { echo "$output"; return 1; }
-  owns 0 "$RD"; chmod 777 "$RD"
-  TEST_RUNTIME=runsc run _launch "$p"
-  chmod 755 "$RD"
-  [ "$status" -ne 0 ]; [[ "$output" == *"in a directory only root writes"* ]] || { echo "$output"; return 1; }
-  refute launched
+  TEST_RUNTIME=runsc run _launch "$p"; refused_with "'$RD' (holding or above '$TEST_RUNSC') must be root's"
+  owns 0 "$RD"; owns 1000 "$(dirname "$RD")"
+  TEST_RUNTIME=runsc run _launch "$p"; refused_with "'$(dirname "$RD")' (holding or above"
+  owns 0 "$(dirname "$RD")"
+  for m in 775 777; do
+    chmod $m "$RD"
+    TEST_RUNTIME=runsc run _launch "$p"; chmod 755 "$RD"; refused_with "'$RD' (holding or above"
+  done
+}
+
+@test "runsc: a path through a link is resolved, and podman gets the resolved one" {
+  p="$(mkproj rlink)"
+  L="$(readlink -f "$BATS_TEST_TMPDIR")/via"; ln -s "$RD" "$L"
+  TEST_RUNTIME=runsc TEST_RUNSC="$L/runsc" run _launch "$p"
+  launched || { echo "$output"; return 1; }
+  before_run | grep -qx -- "$TEST_RUNSC" || { before_run; return 1; }
+  ! before_run | grep -q -- "$L" || return 1
+}
+
+@test "runsc: airlock exec and airlock shell get the same flags" {
+  p="$(mkproj rexec)"
+  TEST_RUNTIME=runsc run _launch "$p" exec -- true
+  launched || { echo "$output"; return 1; }
+  before_run | grep -qx -- directfs=false || { before_run; return 1; }
+  : > "$ENGINE_ARGS_FILE"
+  TEST_RUNTIME=runsc run _launch "$p" shell
+  launched || { echo "$output"; return 1; }
+  before_run | grep -qx -- directfs=false || { before_run; return 1; }
 }
 
 @test "runsc: refused at ptrace_scope 2 or 3, with the reason; taken at 0 and 1" {
@@ -149,10 +186,14 @@ before_run() { engine_args | sed -n '/^run$/q;p'; }
   refute launched
 }
 
-@test "a project can't choose the runtime: .airlock/config has no key for it" {
+@test "a project can't choose the runtime or the runsc: .airlock/config has no key for either" {
   p="$(mkproj rproj)"
-  printf 'AIRLOCK_RUNTIME=runsc\nruntime = runsc\nAIRLOCK_RUNSC=/tmp/x\n' > "$p/.airlock/config"
+  printf 'AIRLOCK_RUNTIME=runsc\nruntime = runsc\nAIRLOCK_RUNSC=/tmp/x\nrunsc = /tmp/x\n' > "$p/.airlock/config"
   run _launch "$p"
   launched || { echo "$output"; return 1; }
   [ -z "$(before_run)" ] || { before_run; return 1; }
+  : > "$ENGINE_ARGS_FILE"
+  TEST_RUNTIME=runsc run _launch "$p"
+  launched || { echo "$output"; return 1; }
+  before_run | grep -qx -- "$TEST_RUNSC" || { before_run; return 1; }
 }

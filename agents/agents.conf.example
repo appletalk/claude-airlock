@@ -18,8 +18,9 @@
 #   daily-cap <n>            research runs a day at most (default 40)
 #   runsc on|off             gVisor's runsc (default on): install-agents installs it into
 #                            /usr/local/bin when there is none, and otherwise reports a waiting
-#                            update (sudo update-runsc applies it). off: no runsc. Boxes don't
-#                            run under it yet (docs/gvisor.md)
+#                            update (sudo update-runsc applies it). off: no runsc. Boxes run
+#                            under it where an agent's config sets AIRLOCK_RUNTIME=runsc
+#                            (docs/gvisor.md)
 #   audit on|off [retention <n>d] [max-disk <n>G] [ui-uid-check on|off]
 #                            the audit store (default off; docs/agents.md, Audit): a local
 #                            VictoriaLogs behind a queries-only Unix socket, fed the agents' and
