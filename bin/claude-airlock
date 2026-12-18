@@ -34,6 +34,8 @@ AIRLOCK_MODEL="${AIRLOCK_MODEL:-opus}"                # default model in the box
 AIRLOCK_ARTIFACT_DIRS="${AIRLOCK_ARTIFACT_DIRS:-.venv node_modules}"  # env-built dirs kept container-local
 AIRLOCK_PIDS_LIMIT="${AIRLOCK_PIDS_LIMIT:-4096}"     # cap in-box process count (fork-bomb guard); 0/"" = engine default
 AIRLOCK_MEMORY="${AIRLOCK_MEMORY:-}"                 # host RAM cap, e.g. 8g; empty = no limit (too low breaks real builds)
+AIRLOCK_RUNTIME="${AIRLOCK_RUNTIME:-}"               # the box's runtime: empty = the engine's own; runsc = gVisor (docs/gvisor.md)
+AIRLOCK_RUNSC="${AIRLOCK_RUNSC:-/usr/local/bin/runsc}" # where runsc is: root's alone, in a directory root's alone
 AIRLOCK_TZ="${AIRLOCK_TZ:-}"                         # the box's timezone, e.g. America/Vancouver; empty = $TZ, else the host's zone
 AIRLOCK_PROTECTED_PATHS="${AIRLOCK_PROTECTED_PATHS:-}" # extra host paths no share or mount may contain (space-separated)
 AIRLOCK_GIT_RO="${AIRLOCK_GIT_RO:-1}"                # 1 = bind the git config and hooks of read-write repos read-only (0 = off)
@@ -2832,12 +2834,18 @@ fi
 # unlimited, so set it explicitly for parity. A RAM cap is opt-in (empty = none): too low
 # a ceiling silently breaks real builds (node/webpack, native compiles), so it is off by
 # default and set deliberately per host. Both are overridable in host config.
-case "$AIRLOCK_PIDS_LIMIT" in
-  ''|0) ;;                                          # unset / 0 -> engine default
-  *[!0-9]*) echo "claude-airlock: AIRLOCK_PIDS_LIMIT must be a number (got '$AIRLOCK_PIDS_LIMIT') — ignoring." >&2 ;;
-  *) args+=( --pids-limit "$AIRLOCK_PIDS_LIMIT" ) ;;
-esac
-[ -n "$AIRLOCK_MEMORY" ] && args+=( --memory "$AIRLOCK_MEMORY" )
+# Under gVisor (ignore-cgroups) neither would be applied: not passed, and a cap set by hand is
+# named, so nobody counts on it.
+if [ "$AIRLOCK_RUNTIME" = runsc ]; then
+  [ -z "$AIRLOCK_MEMORY" ] || echo "claude-airlock: AIRLOCK_MEMORY=$AIRLOCK_MEMORY doesn't apply under gVisor (no per-box cgroup); a user slice's limit still does" >&2
+else
+  case "$AIRLOCK_PIDS_LIMIT" in
+    ''|0) ;;                                        # unset / 0 -> engine default
+    *[!0-9]*) echo "claude-airlock: AIRLOCK_PIDS_LIMIT must be a number (got '$AIRLOCK_PIDS_LIMIT') — ignoring." >&2 ;;
+    *) args+=( --pids-limit "$AIRLOCK_PIDS_LIMIT" ) ;;
+  esac
+  [ -z "$AIRLOCK_MEMORY" ] || args+=( --memory "$AIRLOCK_MEMORY" )
+fi
 
 if [ "$AIRLOCK_ENGINE" = podman ]; then
   # Rootless podman puts the box in a user namespace. By DEFAULT it maps the host user
@@ -3877,6 +3885,54 @@ for _i in "${!_mnt_dst[@]}"; do
   done
 done
 
+# The box's runtime (AIRLOCK_RUNTIME, host config or environment: .airlock/config has no key for it,
+# so a box never picks its own). runsc = gVisor, a kernel of its own in user space between the box
+# and the host's (docs/gvisor.md). Anything that rules it out stops the launch: never a quiet
+# fall back to the engine's own runtime.
+#   ignore-cgroups  rootless runsc can't set up cgroups through systemd; the box has no limits of
+#                   its own (a user slice's still apply) and lives in this process's cgroup, so it
+#                   ends with its session, as a box always does
+#   network=none    gVisor's own loopback (rootless runsc can't enter podman's network namespace)
+#   host-uds=open   the proxy's Unix socket, bind-mounted, reachable from the box
+#   directfs=false  gVisor's kernel gets no access to host files; a separate process serves them
+#                   (with directfs on it opens them itself, with their capabilities)
+#   oci-seccomp     the box's seccomp profile in force inside gVisor too
+_engine_global=()
+case "$AIRLOCK_RUNTIME" in
+  "") ;;
+  runsc)
+    _rwhy=""
+    _rdir="$(dirname "$AIRLOCK_RUNSC")"
+    if [ "$AIRLOCK_ENGINE" != podman ]; then
+      _rwhy="gVisor runs under rootless podman here, not $AIRLOCK_ENGINE"
+    elif [ -z "$EGRESS_PROXY" ]; then
+      _rwhy="gVisor needs the proxy posture (its network stack has no iptables, so the firewall postures can't come up): airlock egress proxy SOCKET"
+    elif [ ! -f "$AIRLOCK_RUNSC" ] || [ -L "$AIRLOCK_RUNSC" ] || [ "$(stat -c %u "$AIRLOCK_RUNSC" 2>/dev/null)" != 0 ] \
+        || [ -n "$(find "$AIRLOCK_RUNSC" -maxdepth 0 -perm /022 -print 2>/dev/null)" ] \
+        || [ -L "$_rdir" ] || [ "$(stat -c %u "$_rdir" 2>/dev/null)" != 0 ] \
+        || [ -n "$(find "$_rdir" -maxdepth 0 -perm /022 ! -perm -1000 -print 2>/dev/null)" ]; then
+      _rwhy="$AIRLOCK_RUNSC is missing, or not a regular file that only root owns and writes, in a directory only root writes (sudo update-runsc installs it)"
+    else
+      # directfs off needs ptrace_scope 0 or 1 under rootless podman (gVisor attaches to its own
+      # stub processes; at 2 that is refused, likely a regression upstream): say so, rather than
+      # leave podman's "attach socket" error after a sandbox that died at start.
+      _ps="$(sysctl -n kernel.yama.ptrace_scope 2>/dev/null || cat /proc/sys/kernel/yama/ptrace_scope 2>/dev/null || true)"
+      case "${_ps:-0}" in
+        0|1) ;;
+        *) _rwhy="kernel.yama.ptrace_scope is $_ps: gVisor runs here with directfs off, which needs 1 under rootless podman (docs/gvisor.md)" ;;
+      esac
+    fi
+    if [ -n "$_rwhy" ]; then
+      echo "claude-airlock: AIRLOCK_RUNTIME=runsc: $_rwhy; not launching." >&2
+      exit 1
+    fi
+    _engine_global=( --runtime "$AIRLOCK_RUNSC" --runtime-flag ignore-cgroups --runtime-flag network=none
+      --runtime-flag host-uds=open --runtime-flag directfs=false --runtime-flag oci-seccomp ) ;;
+  *)
+    echo "claude-airlock: AIRLOCK_RUNTIME='$AIRLOCK_RUNTIME' is not runsc (or empty, the engine's own); not launching." >&2
+    exit 1 ;;
+esac
+
 # The box's name, so podman's events, `podman ps` and htop say which box this is: the session's
 # (Claude's --name, which agent sessions pass as <project>.<name>), else the project's, as
 # airlock-<name>. One still taken (a crashed box still being removed, a second box of the
@@ -3902,9 +3958,9 @@ args+=( --name "$_box_name" )
 
 MOUNTED=1
 if [ ${#AIRLOCK_EXEC[@]} -gt 0 ]; then
-  "$AIRLOCK_ENGINE" run "${args[@]}" "$AIRLOCK_IMAGE" "${AIRLOCK_EXEC[@]}"
+  "$AIRLOCK_ENGINE" ${_engine_global[@]+"${_engine_global[@]}"} run "${args[@]}" "$AIRLOCK_IMAGE" "${AIRLOCK_EXEC[@]}"
 elif [ "$AIRLOCK_SHELL" = 1 ]; then
-  "$AIRLOCK_ENGINE" run "${args[@]}" "$AIRLOCK_IMAGE" bash -l
+  "$AIRLOCK_ENGINE" ${_engine_global[@]+"${_engine_global[@]}"} run "${args[@]}" "$AIRLOCK_IMAGE" bash -l
 else
   # --strict-mcp-config ("only --mcp-config servers") is what the managed MCP config already
   # enforces, and Claude refuses the flag while that config is present: dropped (before any
@@ -3915,5 +3971,5 @@ else
     [ "$_a" != -- ] || _dd=1
     _cl+=( "$_a" )
   done
-  "$AIRLOCK_ENGINE" run "${args[@]}" "$AIRLOCK_IMAGE" claude "${claude_args[@]}" ${_cl[@]+"${_cl[@]}"}
+  "$AIRLOCK_ENGINE" ${_engine_global[@]+"${_engine_global[@]}"} run "${args[@]}" "$AIRLOCK_IMAGE" claude "${claude_args[@]}" ${_cl[@]+"${_cl[@]}"}
 fi

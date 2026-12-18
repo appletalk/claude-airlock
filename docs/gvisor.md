@@ -1,12 +1,54 @@
 # gVisor (runsc)
 
-Status: **installed, not used yet.** Boxes run under crun today. gVisor puts a user-space kernel
-between the box and the host's: a kernel bug the box can reach stops being a host escape. Before
-any box runs under it, each host gets a benchmark, because the cost depends on the host and on
-the work (see below). The launcher option comes after that.
+Status: **opt-in** (`AIRLOCK_RUNTIME=runsc`). Boxes run under the engine's own runtime (crun)
+unless the host's config says otherwise. gVisor puts a user-space kernel between the box and the
+host's: a kernel bug the box can reach stops being a host escape. It costs speed, how much
+depends on the host and the work: the benchmark below measures it.
 
 gVisor needs the proxy egress posture (`airlock egress proxy`, or an agent user): its network
 stack has no iptables, so the firewall posture can't come up under it.
+
+## Running boxes under gVisor
+
+In the host config (`~/.config/claude-airlock/config`) or the environment, never in a project:
+`.airlock/config` has no key for it, so a box never picks its own runtime.
+
+```sh
+AIRLOCK_RUNTIME=runsc
+```
+
+The launcher refuses to start the box (it never falls back to the engine's own runtime) when:
+
+- the engine isn't podman, or the project's egress posture isn't `proxy`;
+- `/usr/local/bin/runsc` (`AIRLOCK_RUNSC`) is missing, or not a regular file only root owns and
+  writes, in a directory only root writes (`sudo update-runsc` installs it so);
+- `kernel.yama.ptrace_scope` is 2 or 3 (below).
+
+The box runs with these runsc flags:
+
+| Flag | Why |
+|---|---|
+| `ignore-cgroups` | rootless runsc can't set up cgroups through systemd: the box has no process or memory limit of its own (`AIRLOCK_PIDS_LIMIT` and `AIRLOCK_MEMORY` don't apply; an agent user's slice limits do), and it lives in the launcher's cgroup, so it ends with its session |
+| `network=none` | gVisor's own loopback; rootless runsc can't enter the network namespace podman makes |
+| `host-uds=open` | the proxy's Unix socket, bind-mounted, is reachable from the box |
+| `directfs=false` | gVisor's kernel (the sentry) gets no access to host files: a separate process (the gofer) serves them. With directfs on, the sentry opens host files itself and holds file capabilities for it; off, it runs as a uid of its own with no capabilities |
+| `oci-seccomp` | the box's seccomp profile is in force inside gVisor too |
+
+**directfs off needs `kernel.yama.ptrace_scope` 0 or 1 under rootless podman.** gVisor's default
+platform (systrap) attaches to its own stub processes with ptrace; at 2 that is refused, even though
+runsc gives the sandbox CAP_SYS_PTRACE for it (upstream treats the case as supported; as of
+release-20261214.0 it fails). Mode 1 still refuses attaching to any process but one's own
+descendants, and the box's seccomp profile refuses ptrace in crun boxes whatever the setting
+([security-model.md](security-model.md)).
+
+**The proxy socket under gVisor.** gVisor reads only owner, group and mode on a bind-mounted socket
+and ignores POSIX ACLs, so a proxy that grants its client by ACL on a socket of its own account
+is refused inside the box. The socket has to be the client's own (airlock-envoy: `socket-owner
+client`); the launcher accepts such a proxy socket when it is the caller's alone in a directory
+only root writes ([configuration.md](configuration.md#the-socket-rule)).
+
+`airlock doctor` checks all of it and starts a throwaway box under gVisor, which has to report
+gVisor's kernel (`uname -r` ending in `-gvisor`), not the host's.
 
 ## Install and update
 
@@ -109,7 +151,8 @@ podman made, which rootless runsc may not enter, and the box is left without eve
 
 Where `kernel.yama.ptrace_scope` is 2 (only processes with CAP_SYS_PTRACE may attach), systrap
 starts only with directfs on: `runsc-systrap-nodirectfs` fails ("initialize systrap: unable to
-attach: operation not permitted"), and so would `runsc-ptrace`.
+attach: operation not permitted"), and so would `runsc-ptrace`. The launcher's boxes run with
+directfs off, so on such a host it refuses them (above).
 
 The work: box start-up, a burst of 2000 short processes, git (status, log, clone, gc), a copy
 and stat of many small files, node and `claude --version`, a Python venv and compileall, two

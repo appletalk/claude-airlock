@@ -20,6 +20,9 @@ AIRLOCK_DNS="${AIRLOCK_DNS:-}"
 # The default egress posture and its proxy socket, only to check a proxy default can launch.
 EGRESS_MODE="${AIRLOCK_EGRESS_MODE:-}"
 EGRESS_PROXY="${AIRLOCK_EGRESS_PROXY:-}"
+# The box runtime, only to prove a gVisor box starts here and is one.
+RUNTIME="${AIRLOCK_RUNTIME:-}"
+RUNSC="${AIRLOCK_RUNSC:-/usr/local/bin/runsc}"
 fail=0
 # shellcheck disable=SC1091  # linted on its own (Makefile SHELL_SCRIPTS)
 source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/host-dns.sh"
@@ -42,13 +45,15 @@ if [ -f "$CONFIG_FILE" ]; then
     set +u
     AIRLOCK_PODMAN_NETWORK="$PODMAN_NETWORK" AIRLOCK_ENGINE="$ENGINE"
     AIRLOCK_EGRESS_MODE="$EGRESS_MODE" AIRLOCK_EGRESS_PROXY="$EGRESS_PROXY"
+    AIRLOCK_RUNTIME="$RUNTIME" AIRLOCK_RUNSC="$RUNSC"
     # shellcheck disable=SC1090
     { source "$CONFIG_FILE"; } >/dev/null 2>&1
     trap - EXIT
-    printf '%s\n%s\n%s\n%s\nend\n' "$AIRLOCK_PODMAN_NETWORK" "$AIRLOCK_DNS" "$AIRLOCK_EGRESS_MODE" "$AIRLOCK_EGRESS_PROXY"
+    printf '%s\n%s\n%s\n%s\n%s\n%s\nend\n' "$AIRLOCK_PODMAN_NETWORK" "$AIRLOCK_DNS" "$AIRLOCK_EGRESS_MODE" "$AIRLOCK_EGRESS_PROXY" "$AIRLOCK_RUNTIME" "$AIRLOCK_RUNSC"
   )"
   if [ "${_cfg##*$'\n'}" = end ]; then
-    { IFS= read -r PODMAN_NETWORK; IFS= read -r AIRLOCK_DNS; IFS= read -r EGRESS_MODE; IFS= read -r EGRESS_PROXY; } <<< "$_cfg"
+    { IFS= read -r PODMAN_NETWORK; IFS= read -r AIRLOCK_DNS; IFS= read -r EGRESS_MODE; IFS= read -r EGRESS_PROXY
+      IFS= read -r RUNTIME; IFS= read -r RUNSC; } <<< "$_cfg"
   else
     warn "$CONFIG_FILE did not run to the end; testing the default network and resolvers"
   fi
@@ -196,6 +201,43 @@ case "$EGRESS_MODE" in
       bad "$_p is not a socket — is the proxy running? Every launch is refused until it is"
     fi
     warn "the containment test below checks the firewall postures, not the proxy's allowlist" ;;
+esac
+
+# gVisor (AIRLOCK_RUNTIME=runsc): what the launcher requires, then a throwaway box with the
+# launcher's runtime flags that has to report gVisor's kernel, not the host's.
+case "$RUNTIME" in
+  "") ;;
+  runsc)
+    hdr "gVisor (AIRLOCK_RUNTIME=runsc)"
+    _rok=1
+    if [ "$ENGINE" != podman ]; then bad "gVisor runs under rootless podman here, not $ENGINE: every launch is refused"; _rok=0; fi
+    case "$EGRESS_MODE" in proxy|"proxy "*) ;; *) bad "gVisor needs the proxy posture; AIRLOCK_EGRESS_MODE is '${EGRESS_MODE:-minimal}' (a project on the proxy still launches)" ;; esac
+    if [ -f "$RUNSC" ] && [ ! -L "$RUNSC" ] && [ "$(stat -c %u "$RUNSC")" = 0 ] && [ -z "$(find "$RUNSC" -maxdepth 0 -perm /022 -print)" ]; then
+      ok "$RUNSC: root's alone ($("$RUNSC" --version 2>/dev/null | head -n 1))"
+    else
+      bad "$RUNSC is missing, or not a regular file only root owns and writes (sudo update-runsc)"; _rok=0
+    fi
+    _ps="$(sysctl -n kernel.yama.ptrace_scope 2>/dev/null || cat /proc/sys/kernel/yama/ptrace_scope 2>/dev/null || true)"
+    case "${_ps:-0}" in
+      0|1) ok "kernel.yama.ptrace_scope is ${_ps:-0} (gVisor with directfs off can trace its own stubs)" ;;
+      *) bad "kernel.yama.ptrace_scope is $_ps: gVisor with directfs off needs 1 under rootless podman (docs/gvisor.md)"; _rok=0 ;;
+    esac
+    if [ "$_rok" = 1 ]; then
+      if _k="$("$ENGINE" --runtime "$RUNSC" --runtime-flag ignore-cgroups --runtime-flag network=none \
+            --runtime-flag host-uds=open --runtime-flag directfs=false --runtime-flag oci-seccomp \
+            run --rm --log-driver none --network none --userns=keep-id:uid=1000,gid=1000 \
+            --cap-drop=ALL --security-opt=no-new-privileges \
+            --security-opt "seccomp=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../image/seccomp.json" \
+            --entrypoint /bin/sh "$IMAGE" -c 'uname -r' 2>&1)"; then
+        case "$_k" in
+          *gvisor*) ok "a box under gVisor starts and reports gVisor's kernel ($_k)" ;;
+          *) bad "the box ran, but reported the kernel '$_k', not gVisor's" ;;
+        esac
+      else
+        bad "a box under gVisor did not start:"; printf '%s\n' "$_k" | tail -n 5 | sed 's/^/        /'
+      fi
+    fi ;;
+  *) bad "AIRLOCK_RUNTIME='$RUNTIME' is not runsc (or empty): every launch is refused" ;;
 esac
 
 hdr "live containment test (throwaway box)"
