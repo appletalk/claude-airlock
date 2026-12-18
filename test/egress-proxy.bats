@@ -154,7 +154,7 @@ assert_proxy_box() {
   [ "$(id -u)" != 0 ] || skip "root can write any directory"
   p="$(mkproj pownmode)"
   mksock "$SD/own.sock"; owns "$(id -u)" "$SD/own.sock"; chmod 0600 "$SD/own.sock"
-  chmod 0600 "$SD/own.sock"; chmod 555 "$SD"
+  chmod 555 "$SD"
   run _launch "$p" egress proxy "$SD/own.sock"
   [ "$status" -eq 0 ] || { echo "$output"; chmod 755 "$SD"; return 1; }
   for m in 0666 0660 0604; do

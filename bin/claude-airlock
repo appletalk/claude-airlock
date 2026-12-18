@@ -1261,7 +1261,7 @@ _airlock_socket_check() {
       return 1
     fi
     if [ -n "$(find "$c" -maxdepth 0 -perm /077 -print)" ]; then
-      echo "'$c' is owned by you and open to others (mode $(stat -c %a "$c")); a proxy socket of yours must be yours alone, 0600 and no ACL (no override)" >&2
+      echo "'$c' is owned by you and open to others (mode $(stat -c %a "$c")); a proxy socket of yours must be yours alone, with no access for group or others, an ACL's included (no override)" >&2
       return 1
     fi
   else
