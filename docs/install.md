@@ -150,6 +150,11 @@ What holds against the box is Claude Code's managed settings,
 `/etc/claude-code/managed-settings.json`. They also:
 
 - keep the auto-updater and claude.ai connectors off;
+- keep the skills and plugins enabled on your claude.ai account out of the box
+  (`syncClaudeAiSkills`, `syncClaudeAiPlugins`). They are written for claude.ai and the desktop
+  apps (browsers, documents, phone widgets, web research), whose tools a box doesn't have. Your
+  account keeps them for claude.ai. Copies synced before stay on disk in
+  `~/.claude/skills/synced/` and `~/.claude/plugins/synced/` but are no longer loaded;
 - deny artifacts and cloud triggers (`Artifact*`, `RemoteTrigger`): account-level state any
   session on the account can read or start;
 - deny Claude's file tools on the login file (`~/.claude/.credentials.json`). Claude Code

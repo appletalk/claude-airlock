@@ -311,6 +311,14 @@ _box_settings() { cat "$(state_dir "$1")/dot-claude/settings.json" 2>/dev/null; 
 
 # Claude Code's cross-session messaging rides Remote Control between machines, so a box
 # session on one account could be steered by any other session on it (and the other way).
+# The skills and plugins enabled on the claude.ai account are written for claude.ai and the
+# desktop apps (browsers, documents, phone widgets, web research): a box has none of their
+# tools, and each is text the box's Claude loads. Only false takes effect, from any scope.
+@test "the image's managed settings keep the claude.ai account's skills and plugins out of the box" {
+  run jq -r '[.syncClaudeAiSkills, .syncClaudeAiPlugins] | map(tostring) | join(",")' "$BATS_TEST_DIRNAME/../image/managed-settings.json"
+  [ "$output" = "false,false" ]
+}
+
 @test "the image's managed settings refuse messages from other Claude sessions" {
   [ "$(jq -r '.crossSessionInbound' "$BATS_TEST_DIRNAME/../image/managed-settings.json")" = refuse ]
 }

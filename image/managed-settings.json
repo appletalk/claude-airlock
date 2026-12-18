@@ -25,5 +25,7 @@
   "isolatePeerMachines": true,
   "allowManagedHooksOnly": true,
   "disableCommandPluginSources": true,
-  "disableSkillShellExecution": true
+  "disableSkillShellExecution": true,
+  "syncClaudeAiSkills": false,
+  "syncClaudeAiPlugins": false
 }
