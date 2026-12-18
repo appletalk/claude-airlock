@@ -51,9 +51,10 @@ refused("keyctl", 250, 0, -3, 0)
 refused("add_key", 248, 0, 0, 0, 0, 0)
 refused("request_key", 249, 0, 0, 0, 0)
 refused("memfd_secret", 447, 0)
-# ENOSYS is the profile's; a host at ptrace_scope 2 would answer EPERM itself, so this checks the
-# profile on any host.
-refused("ptrace(PTRACE_TRACEME)", 101, 0, 0, 0, 0)
+# ENOSYS can only be the profile's (seccomp answers at syscall entry, before the call's own checks
+# and Yama's), so this checks the profile on any host. PEEKDATA at the parent, not TRACEME: with
+# no profile at ptrace_scope 0 or 1, TRACEME would make this script the parent's tracee.
+refused("ptrace(PTRACE_PEEKDATA, ppid)", 101, 2, os.getppid(), 0, 0)
 refused("process_vm_readv", 310, os.getppid(), 0, 0, 0, 0, 0)
 refused("process_vm_writev", 311, os.getppid(), 0, 0, 0, 0, 0)
 refused("pidfd_getfd", 438, 0, 0, 0)
