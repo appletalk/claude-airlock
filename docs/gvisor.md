@@ -39,9 +39,10 @@ release is taken through that chain, without apt (needs `gpg`, and `dpkg-deb` or
 Two suites are read: `release` names the latest release, and the suite of that release's date
 (`dists/<date>`) follows the date's point releases (`<date>.1` and up, where fixes land between
 the weekly releases). When the date suite names a newer build of the same date, that one is
-taken; it has to verify exactly like the first. A date suite that is not there is not an error
-(upstream promises no apt path to a particular point release), so a server can hold a point
-release back by withholding it: the unverified note below is the only sign of that.
+taken; it has to verify exactly like the first. A date suite the server says is not there is not
+an error (upstream promises no apt path to a particular point release); the run says so and goes
+by the release suite. So a server can hold a point release back by withholding it: that line,
+and the unverified note below, are the only signs. A transfer that fails is a stop.
 
 An index older than the last one seen, or a release older than the recorded one (whether or
 not the installed files still match the record), stops the run:

@@ -152,6 +152,7 @@ fi
 recorded="$(rec release || true)"     # what the record says, for the log
 was="$(rec source || true)"           # signed, or not (a record from before signatures has none)
 seen="$(rec indexdate || true)"       # the newest signed index seen, kept across --unsigned
+[ -z "$seen" ] || [[ "$seen" =~ ^[1-9][0-9]{0,11}$ ]] || die "the record's index date is unusable ($STATE: indexdate); nothing done"
 installed="$recorded"
 if [ -n "$installed" ] && ! intact; then
     echo "installed: $installed, but the files no longer match the record (the next install replaces them)"
@@ -220,9 +221,16 @@ signed_key() {     # the pinned key, alone, in a keyring of its own
 # signed_suite <suite> [optional]: that suite's index, verified; sets the s_ values. With
 # `optional`, a suite whose InRelease can't be fetched returns 1 instead of stopping.
 signed_suite() {
-    local suite="$1" url="$BASE/dists/$1" rc=0 want got d
-    if ! get "$url/InRelease" "$suite.InRelease"; then
-        [ "${2:-}" != optional ] || return 1
+    local suite="$1" url="$BASE/dists/$1" rc=0 grc=0 want got d
+    get "$url/InRelease" "$suite.InRelease" || grc=$?
+    if [ "$grc" != 0 ]; then
+        # Only "the server says it isn't there" (curl's 22) makes an optional suite absent, and
+        # it is said; a failed transfer is a stop, or a network hiccup during a point release
+        # would read as "up to date".
+        if [ "${2:-}" = optional ] && [ "$grc" = 22 ]; then
+            echo "no $suite suite in the signed repository (where that date's point releases would be): going by the release suite alone"
+            return 1
+        fi
         die "could not fetch InRelease from $url"
     fi
     # One pass: gpg checks the signature and writes out the text it covers, so what is read
@@ -230,13 +238,13 @@ signed_suite() {
     # VALIDSIG <signing key> ... <primary key> with the pinned key as both (it has no subkeys;
     # one slipped in beside it would not sign for it); no revoked, expired or bad signature,
     # and no error, beside it.
-    gpg 9>&- --batch --quiet --no-autostart --status-fd 3 --output "$tmp/$suite.Release" --decrypt "$tmp/$suite.InRelease" 3> "$tmp/$suite.status" 2>/dev/null || rc=$?
+    gpg 9>&- --batch --quiet --no-autostart --status-fd 3 --max-output 1048576 --output "$tmp/$suite.Release" --decrypt "$tmp/$suite.InRelease" 3> "$tmp/$suite.status" 2>/dev/null || rc=$?
     awk -v f="$FPR" '$1 != "[GNUPG:]" { next }
         $2 == "VALIDSIG" { n++; if ($3 == f && $NF == f) ok = 1 }
         $2 == "GOODSIG" { good++ }
         $2 ~ /^(REVKEYSIG|EXPKEYSIG|EXPSIG|BADSIG|ERRSIG|ERROR|FAILURE|NODATA)$/ { bad = 1 }
         END { exit !(ok && n == 1 && good == 1 && !bad) }' "$tmp/$suite.status" && [ "$rc" = 0 ] && [ -f "$tmp/$suite.Release" ] \
-        || { echo "update-runsc: gpg said (exit $rc):" >&2; tr -cd '[:print:]\n' < "$tmp/$suite.status" | head -n 20 | sed 's/^/    /' >&2; false; } \
+        || { echo "update-runsc: gpg said (exit $rc):" >&2; tr -cd '[:print:]\n' < "$tmp/$suite.status" | head -n 20 | cut -c1-200 | sed 's/^/    /' >&2; false; } \
         || die "InRelease from $url is not validly signed by $FPR$([ "$fresh" = 1 ] || echo " (if upstream has re-issued its key, remove $KEY and run again: the new one must have the same fingerprint)"); nothing installed"
     # It must be this suite's index (the key signs every suite), with a date.
     [ "$(awk '$1 == "Suite:" { print $2; n++ } END { if (n != 1) print "?" }' "$tmp/$suite.Release")" = "$suite" ] \
@@ -276,7 +284,11 @@ signed_index() {
     if signed_suite "$day" optional; then
         # a build of that date, and not an older one than the release suite's
         [ "${s_ver%%.*}" = "$day" ] || die "the $day suite's index names runsc $s_ver, not a build of that date; nothing installed"
-        ! older "release-$s_ver" "release-$r_ver" || die "the $day suite's index names runsc $s_ver, older than the release suite's $r_ver (a replayed index?); nothing installed"
+        # Both are signed: the newer of the two is taken (the suites may not change at once).
+        if older "release-$s_ver" "release-$r_ver"; then
+            echo "the $day suite names runsc $s_ver, older than the release suite's $r_ver: going by the release suite"
+            s_ver=$r_ver s_file=$r_file s_sha=$r_sha s_size=$r_size
+        fi
     else
         s_ver=$r_ver s_file=$r_file s_sha=$r_sha s_size=$r_size
     fi
@@ -326,7 +338,7 @@ if [ "$unsigned" = 1 ]; then
 else
     signed_index
     signed_rel="release-$s_ver"
-    if [[ "$seen" =~ ^[0-9]{1,12}$ ]] && [ "$s_date" -lt "$seen" ]; then
+    if [[ -n "$seen" ]] && [ "$s_date" -lt "$seen" ]; then
         die "the signed index is older than the last one seen (a replayed index?); nothing installed"
     fi
     # Against what the record names, intact or not: files that no longer match the record are
@@ -343,7 +355,7 @@ else
         # today or earlier is believed, and stays until a newer signed release; any other is
         # replaced by the signed release.
         if wellformed "$recorded"; then
-            [ -n "$installed" ] || die "the files no longer match the record, and the recorded $recorded (not verified by signature) is newer than the latest signed release, $signed_rel: $cmd --unsigned reinstalls from the bucket; nothing installed"
+            [ -n "$installed" ] || die "the files no longer match the record, and the recorded $recorded (not verified by signature) is newer than the latest signed release, $signed_rel: $cmd --unsigned reinstalls from the bucket; or remove $STATE to take the signed $signed_rel (that forgets the last signed index date too). Nothing installed"
             echo "up to date: the installed $installed (not verified by signature) is newer than the latest signed release, $signed_rel; the next signed release replaces it"
             exit 0
         fi
@@ -388,7 +400,7 @@ while IFS= read -r -d '' p; do
 done < <(find "$tmp/new" -mindepth 1 -print0)
 # All of it or none: a runsc without its shim or its helpers would leave the old ones in place
 # beside it, under a record that names the new release.
-if ! { [ -f "$tmp/new/runsc" ] && [ -f "$tmp/new/containerd-shim-runsc-v1" ] && compgen -G "$tmp/new/gvisor-bin/*" >/dev/null; }; then
+if ! { [ -f "$tmp/new/runsc" ] && [ -f "$tmp/new/containerd-shim-runsc-v1" ] && [ -n "$(find "$tmp/new/gvisor-bin" -maxdepth 1 -type f -print -quit 2>/dev/null)" ]; }; then
     die "the $what lacks runsc, its shim or the gvisor-bin/ helpers; nothing installed"
 fi
 
@@ -418,7 +430,7 @@ new_state="$tmp/state"
 {
     echo "$source_line"
     echo "source $([ "$unsigned" = 1 ] && echo unsigned || echo signed)"
-    if [ "$unsigned" = 0 ]; then echo "indexdate $s_date"; elif [[ "$seen" =~ ^[0-9]{1,12}$ ]]; then echo "indexdate $seen"; fi
+    if [ "$unsigned" = 0 ]; then echo "indexdate $s_date"; elif [[ -n "$seen" ]]; then echo "indexdate $seen"; fi
     echo "release $candidate"
     for rel in "${files[@]}"; do echo "file $(sha256sum < "$tmp/new/$rel" | cut -d' ' -f1) $rel"; done
 } > "$new_state"
@@ -428,6 +440,11 @@ same=1
 for rel in "${files[@]}"; do
     [ -n "$installed" ] && [ -f "$DEST/$rel" ] && cmp -s "$tmp/new/$rel" "$DEST/$rel" || same=0
 done
+# ...and nothing else beside them: a helper in place that this download does not hold (left by
+# another download) is not "the same files", and goes with the install below.
+while IFS= read -r -d '' old; do
+    [[ " ${files[*]} " == *" ${old#"$DEST/"} "* ]] || same=0
+done < <(find "$DEST/gvisor-bin" -maxdepth 1 ! -type d ! -name '*.update-runsc.*' -print0 2>/dev/null)
 install -d -m 0755 "$(dirname "$STATE")" "$(dirname "$LOG")"
 if [ "$same" = 1 ] && [ "$candidate" = "$installed" ] && [ "$unsigned" = 1 ] && [ "$was" = signed ]; then
     # the files in place came from the signed package: the record of that stands
@@ -452,13 +469,13 @@ for rel in "${files[@]}"; do
     # a helper directory that already existed keeps its owner otherwise (never $DEST itself)
     [ -n "$ROOT" ] || [ "$(dirname "$dst")" = "$DEST" ] || chown 0:0 "$(dirname "$dst")"
     install -m 0755 "$tmp/new/$rel" "$dst.update-runsc.$$"
-    mv -f "$dst.update-runsc.$$" "$dst"
+    mv -fT "$dst.update-runsc.$$" "$dst"
 done
 # A helper this release no longer ships must not stay beside the new ones.
 while IFS= read -r -d '' old; do
     rel="${old#"$DEST/"}"
     [[ " ${files[*]} " == *" $rel "* ]] || { rm -f -- "$old"; echo "removed $rel (not in $candidate)"; }
-done < <(find "$DEST/gvisor-bin" -maxdepth 1 -type f ! -name '*.update-runsc.*' -print0 2>/dev/null)
+done < <(find "$DEST/gvisor-bin" -maxdepth 1 ! -type d ! -name '*.update-runsc.*' -print0 2>/dev/null)
 install -m 0644 "$new_state" "$STATE.new" && mv -f "$STATE.new" "$STATE"
 note="$([ "$unsigned" = 1 ] && echo " (unsigned: checksum only)" || echo " (signed)")"
 if [ -n "$recorded" ] && [ -z "$installed" ]; then note="$note (reinstalled: the files no longer matched the record)"

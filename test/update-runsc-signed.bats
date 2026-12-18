@@ -27,6 +27,7 @@ setup() {
 echo "curl $*" >> "$CALLS"
 while [ $# -gt 1 ]; do [ "$1" = -o ] && out=$2; shift; done
 f="$WEB/${1#https://}"
+[ -z "${NETFAIL:-}" ] || [[ "$1" != *"$NETFAIL"* ]] || exit 28     # a transfer that fails, not a 404
 [ -f "$f" ] || exit 22
 cp "$f" "$out"
 STUB
@@ -506,11 +507,25 @@ nothing_installed() { [ ! -e "$R/usr/local/bin/runsc" ] && [ ! -e "$S" ]; }
     SUITE_NAME=20261214 publish 20261221.0
     run "$U"
     [ "$status" -ne 0 ]; [[ "$output" == *"not a build of that date"* ]] || { echo "$output"; return 1; }
+    nothing_installed
+    # both signed, the date suite behind the release suite: the newer of the two is taken
     publish 20261214.3
     SUITE_NAME=20261214 publish 20261214.1
     run "$U"
-    [ "$status" -ne 0 ]; [[ "$output" == *"older than the release suite's 20261214.3"* ]] || { echo "$output"; return 1; }
-    nothing_installed
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"older than the release suite's 20261214.3: going by the release suite"*"installed runsc release-20261214.3"* ]] || { echo "$output"; return 1; }
+}
+
+@test "a date suite that is not there is said; one that fails to arrive is a stop, not 'up to date'" {
+    publish 20261214.0
+    run "$U"
+    [ "$status" -eq 0 ]; [[ "$output" == *"no 20261214 suite in the signed repository"* ]] || { echo "$output"; return 1; }
+    SUITE_NAME=20261214 publish 20261214.4 "Thu, 17 Dec 2026 09:00:00 +0000"
+    NETFAIL=dists/20261214/InRelease run "$U"
+    [ "$status" -ne 0 ]; [[ "$output" == *"could not fetch InRelease from"*"dists/20261214"* ]] || { echo "$output"; return 1; }
+    NETFAIL=dists/20261214/InRelease run "$U" --check
+    [ "$status" -ne 0 ] && [ "$status" -ne 10 ]
+    grep -q 'runsc version release-20261214.0' "$R/usr/local/bin/runsc"
 }
 
 @test "a package of the right size with other content is refused" {
@@ -568,4 +583,28 @@ nothing_installed() { [ ! -e "$R/usr/local/bin/runsc" ] && [ ! -e "$S" ]; }
     run "$U"
     [ "$status" -ne 0 ]
     [[ "$output" == *"gpg said (exit 0):"*"[GNUPG:] EXPKEYSIG"* ]] || { echo "$output"; return 1; }
+}
+
+@test "a helper left by an unsigned download does not stay under a signed record" {
+    publish 20261214.0
+    # the bucket's tarball: the package's files, and one more helper
+    w="$T/evil"; mkdir -p "$w"; cp -a "$T/pkg/usr/bin/." "$w/"; echo evil > "$w/gvisor-bin/evil"
+    rel="$G/release/latest/x86_64"; mkdir -p "$rel"
+    tar --zstd -cf "$rel/gvisor.tar.zstd" -C "$w" runsc containerd-shim-runsc-v1 gvisor-bin
+    (cd "$rel" && sha512sum gvisor.tar.zstd > gvisor.tar.zstd.sha512)
+    "$U" --unsigned >/dev/null 2>&1
+    [ -e "$R/usr/local/bin/gvisor-bin/evil" ]
+    run "$U"
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"removed gvisor-bin/evil"* ]] || { echo "$output"; return 1; }
+    [ ! -e "$R/usr/local/bin/gvisor-bin/evil" ]
+    grep -qx 'source signed' "$S"
+}
+
+@test "an unusable index date in the record is a stop" {
+    publish 20261214.0
+    "$U" >/dev/null
+    sed -i 's/^indexdate .*/indexdate 99999999999999999999/' "$S"
+    run "$U"
+    [ "$status" -ne 0 ]; [[ "$output" == *"index date is unusable"* ]] || { echo "$output"; return 1; }
 }
