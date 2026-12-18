@@ -31,29 +31,38 @@ f="$WEB/${1#https://}"
 cp "$f" "$out"
 STUB
     # gpg: a key file is lines "KEY <fingerprint>"; a signed file is a first line
-    # "SIGNED <fingerprint> [BADSIG|EXPKEYSIG|REVKEYSIG]" and then the signed text.
+    # "SIGNED <fingerprint> [how]" and then the signed text. how: BADSIG, EXPKEYSIG, REVKEYSIG;
+    # NOVALID (good, but no VALIDSIG line), FOREIGN (the pinned key signs as a subkey of another
+    # primary), RCFAIL (clean status, exit 1), TWOSIG (two good signatures).
     cat > "$T/bin/gpg" <<'STUB'
 #!/bin/bash
 echo "gpg $*" >> "$CALLS"
 [ ! -e /proc/self/fd/9 ] || echo "gpg: fd 9 inherited" >> "$CALLS"
 [ "$(stat -c %a "$GNUPGHOME")" = 700 ] || { echo "gpg: GNUPGHOME is $(stat -c %a "$GNUPGHOME")" >> "$CALLS"; exit 2; }
+[[ " $* " == *" --no-autostart "* ]] || { echo "gpg: may start an agent" >> "$CALLS"; exit 2; }
 out=""; args=("$@")
 for ((i = 0; i < ${#args[@]}; i++)); do [ "${args[i]}" = --output ] && out=${args[i+1]}; done
 last="${args[-1]}"
+st() { echo "[GNUPG:] $*" >&3; }
 case " $* " in
     *" --import "*) grep '^KEY ' "$last" >> "$GNUPGHOME/keys" || exit 2 ;;
     *" --fingerprint "*)
-        while read -r _ f; do printf 'pub:u:4096:1:XX:1:::u:::scESC::::::23::0:\nfpr:::::::::%s:\nuid:u::::1::X::k::::::::::0:\n' "$f"; done < "$GNUPGHOME/keys" ;;
-    *" --verify "*)
+        while read -r _ f; do printf 'pub:u:4096:1:XX:1:::u:::scESC::::::23::0:\nfpr:::::::::%s:\nuid:u::::1::X::k::::::::::0:\nsub:u:4096:1:YY:1::::::e::::::23:\nfpr:::::::::%s:\n' "$f" BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB; done < "$GNUPGHOME/keys" ;;
+    *" --status-fd 3 "*" --decrypt "*)
         read -r w f how < "$last"
-        [ "$w" = SIGNED ] || { echo "[GNUPG:] NODATA 1"; exit 2; }
-        grep -qx "KEY $f" "$GNUPGHOME/keys" || { echo "[GNUPG:] ERRSIG X 1 10 01 0 9 $f"; echo "[GNUPG:] NO_PUBKEY X"; exit 2; }
+        [ "$w" = SIGNED ] || { st NODATA 1; exit 2; }
+        grep -qx "KEY $f" "$GNUPGHOME/keys" || { st ERRSIG X 1 10 01 0 9 "$f"; st NO_PUBKEY X; exit 2; }
+        v="VALIDSIG $f 2026-12-16 1 0 4 0 1 10 01 $f"
         case "$how" in
-            BADSIG) echo "[GNUPG:] BADSIG X k"; exit 1 ;;
-            EXPKEYSIG|REVKEYSIG) echo "[GNUPG:] $how X k"; echo "[GNUPG:] VALIDSIG $f 2026-12-16 1 0 4 0 1 10 01 $f"; exit 0 ;;
+            BADSIG) st BADSIG X k; exit 1 ;;
+            EXPKEYSIG|REVKEYSIG) st "$how" X k; st "$v" ;;
+            NOVALID) st GOODSIG X k ;;
+            FOREIGN) st GOODSIG X k; st "VALIDSIG $f 2026-12-16 1 0 4 0 1 10 01 CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC" ;;
+            TWOSIG) st GOODSIG X k; st "$v"; st GOODSIG X k; st "$v" ;;
+            *) st GOODSIG X k; st "$v" ;;
         esac
-        echo "[GNUPG:] GOODSIG X k"; echo "[GNUPG:] VALIDSIG $f 2026-12-16 1 0 4 0 1 10 01 $f" ;;
-    *" --decrypt "*) tail -n +2 "$last" > "$out" ;;
+        tail -n +2 "$last" > "$out"
+        [ "$how" != RCFAIL ] || exit 1 ;;
     *) exit 2 ;;
 esac
 STUB
@@ -105,7 +114,7 @@ sign() {
     local a="${DEBARCH:-amd64}" p="$G/dists/release/main/binary-${DEBARCH:-amd64}/Packages"
     {
         echo "SIGNED ${SIGNER:-$FPR}${SIGHOW:+ $SIGHOW}"
-        printf 'Origin: Example\nSuite: release\nDate: %s\nArchitectures: amd64 arm64\nComponents: main\n' "${1:-Wed, 16 Dec 2026 22:17:57 +0000}"
+        printf 'Origin: Example\nSuite: %s\nDate: %s\nArchitectures: amd64 arm64\nComponents: main\n' "${SUITE:-release}" "${1:-Wed, 16 Dec 2026 22:17:57 +0000}"
         printf 'MD5Sum:\n %s %s main/binary-%s/Packages\n' "$(md5sum < "$p" | cut -d' ' -f1)" "$(stat -c %s "$p")" "$a"
         printf 'SHA256:\n %s %s main/binary-other/Packages\n' "$(printf '1%.0s' {1..64})" 5
         printf ' %s %s main/binary-%s/Packages\n' "$(sha256sum < "$p" | cut -d' ' -f1)" "$(stat -c %s "$p")" "$a"
@@ -142,9 +151,10 @@ nothing_installed() { [ ! -e "$R/usr/local/bin/runsc" ] && [ ! -e "$S" ]; }
     grep -q '  none -> release-20261214.0 (signed)$' "$L"
     # the key: fetched once, kept; the questions asked of gpg, in a private home, without the lock
     [ "$(cat "$K")" = "KEY $FPR" ]
-    grep -q -- '--status-fd 1 --verify' "$CALLS" && grep -q -- '--decrypt' "$CALLS"
-    ! grep -q 'fd 9 inherited\|GNUPGHOME is' "$CALLS" || { cat "$CALLS"; return 1; }
+    [ "$(grep -c -- '--decrypt' "$CALLS")" = 1 ] && ! grep -q -- '--verify' "$CALLS"
+    ! grep -q 'fd 9 inherited\|GNUPGHOME is\|may start an agent' "$CALLS" || { cat "$CALLS"; return 1; }
     grep -q -- "--proto =https --proto-redir =https" "$CALLS"
+    ! grep '^curl' "$CALLS" | grep -qv -- '--max-filesize' || { cat "$CALLS"; return 1; }
     ! fetched 'gvisor.tar.zstd' || return 1
     [ -z "$(find "$R/var/lib/claude-airlock" -maxdepth 1 -name 'tmp.*')" ]
 }
@@ -170,7 +180,7 @@ nothing_installed() { [ ! -e "$R/usr/local/bin/runsc" ] && [ ! -e "$S" ]; }
     [ "$status" -eq 10 ]; [[ "$output" == *"runsc is not installed"* ]]
     nothing_installed; [ ! -e "$K" ]; [ ! -e "$R/var/lib/claude-airlock" ]
     "$U" >/dev/null
-    publish 20261221.0 "Wed, 23 Dec 2026 10:00:00 +0000"
+    publish 20261221.0 "Thu, 17 Dec 2026 10:00:00 +0000"
     : > "$CALLS"
     run "$U" --check
     [ "$status" -eq 10 ]
@@ -182,7 +192,7 @@ nothing_installed() { [ ! -e "$R/usr/local/bin/runsc" ] && [ ! -e "$S" ]; }
 }
 
 @test "a signature that is bad, by another key, or by an expired or revoked key installs nothing" {
-    for how in BADSIG EXPKEYSIG REVKEYSIG; do
+    for how in BADSIG EXPKEYSIG REVKEYSIG NOVALID FOREIGN RCFAIL TWOSIG; do
         SIGHOW=$how publish 20261214.0
         run "$U"
         [ "$status" -ne 0 ] || { echo "$how accepted"; return 1; }
@@ -224,8 +234,8 @@ nothing_installed() { [ ! -e "$R/usr/local/bin/runsc" ] && [ ! -e "$S" ]; }
     publish 20261214.0
     "$U" >/dev/null
     echo "KEY $OTHER" > "$K"
-    publish 20261221.0 "Wed, 23 Dec 2026 10:00:00 +0000"
-    SIGNER=$OTHER sign "Wed, 23 Dec 2026 10:00:00 +0000"
+    publish 20261221.0 "Thu, 17 Dec 2026 10:00:00 +0000"
+    SIGNER=$OTHER sign "Thu, 17 Dec 2026 10:00:00 +0000"
     run "$U"
     [ "$status" -ne 0 ]; [[ "$output" == *"$K) is not $FPR alone"* ]] || { echo "$output"; return 1; }
     grep -qx 'release release-20261214.0' "$S"
@@ -283,32 +293,35 @@ nothing_installed() { [ ! -e "$R/usr/local/bin/runsc" ] && [ ! -e "$S" ]; }
     [ "$status" -ne 0 ]; [[ "$output" == *"older than the last one seen"* ]] || { echo "$output"; return 1; }
     publish 20261207.0 "Thu, 17 Dec 2026 10:00:00 +0000"
     run "$U"
-    [ "$status" -ne 0 ]; [[ "$output" == *"offers release-20261207.0, older than the installed release-20261214.0"* ]] || { echo "$output"; return 1; }
+    [ "$status" -ne 0 ]; [[ "$output" == *"offers release-20261207.0, older than the recorded release-20261214.0"* ]] || { echo "$output"; return 1; }
     run "$U" --check
     [ "$status" -ne 0 ] && [ "$status" -ne 10 ]
     [ "$(sha256sum < "$S")" = "$before" ]
     ! fetched runsc.deb || { cat "$CALLS"; return 1; }
 }
 
-@test "a point release: said when the bucket's latest is not the signed release; --check exits 10; --unsigned takes it" {
+@test "a point release: noted, as unverified, when the bucket's latest is not the signed release; --unsigned takes it" {
     publish 20261214.0
     "$U" >/dev/null
     tarball release-20261214.2
     run "$U"
     [ "$status" -eq 0 ]
-    [[ "$output" == *"up to date"*"note: the bucket's latest tarball is not the signed release 20261214.0"*"--unsigned"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"up to date"*"note (unverified"*"the bucket's latest tarball is not the signed release 20261214.0"*"--unsigned"* ]] || { echo "$output"; return 1; }
+    # the bucket's word only: it never makes a check report something waiting
     run "$U" --check
-    [ "$status" -eq 10 ]
+    [ "$status" -eq 0 ]; [[ "$output" == *"note (unverified"* ]]
     run "$U" --unsigned
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [[ "$output" == *"installed runsc release-20261214.2 (was release-20261214.0) (unsigned: checksum only)"* ]] || { echo "$output"; return 1; }
     grep -qx 'source unsigned' "$S"
-    ! grep -q '^indexdate\|^deb ' "$S" || return 1
+    ! grep -q '^deb ' "$S" || return 1
+    # the newest signed index seen is kept: an unsigned install does not reopen the door to a replay
+    grep -qx "indexdate $(date -u -d 'Wed, 16 Dec 2026 22:17:57 +0000' +%s)" "$S"
     grep -q '  release-20261214.0 -> release-20261214.2 (unsigned: checksum only)$' "$L"
     # the signed release is now the older one: nothing to do, no downgrade
     run "$U"
     [ "$status" -eq 0 ]
-    [[ "$output" == *"(taken with --unsigned) is newer than the latest signed release, release-20261214.0"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"(not verified by signature) is newer than the latest signed release, release-20261214.0"* ]] || { echo "$output"; return 1; }
     run "$U" --check
     [ "$status" -eq 0 ]
     grep -qx 'release release-20261214.2' "$S"
@@ -331,7 +344,7 @@ nothing_installed() { [ ! -e "$R/usr/local/bin/runsc" ] && [ ! -e "$S" ]; }
     publish 20261214.0
     tarball release-20261214.2
     "$U" --unsigned >/dev/null 2>&1
-    publish 20261221.0 "Wed, 23 Dec 2026 10:00:00 +0000"
+    publish 20261221.0 "Thu, 17 Dec 2026 10:00:00 +0000"
     run "$U"
     [ "$status" -eq 0 ]; [[ "$output" == *"installed runsc release-20261221.0 (was release-20261214.2) (signed)"* ]] || { echo "$output"; return 1; }
 }
@@ -339,7 +352,7 @@ nothing_installed() { [ ! -e "$R/usr/local/bin/runsc" ] && [ ! -e "$S" ]; }
 @test "running gVisor boxes stop a signed update before the package is fetched" {
     publish 20261214.0
     "$U" >/dev/null
-    publish 20261221.0 "Wed, 23 Dec 2026 10:00:00 +0000"
+    publish 20261221.0 "Thu, 17 Dec 2026 10:00:00 +0000"
     mkdir -p "$R/proc/77"; ln -s "$R/usr/local/bin/gvisor-bin/gvisor_sentry" "$R/proc/77/exe"
     : > "$CALLS"
     run "$U"
@@ -372,4 +385,90 @@ nothing_installed() { [ ! -e "$R/usr/local/bin/runsc" ] && [ ! -e "$S" ]; }
     run "$U"
     [ "$status" -ne 0 ]; [[ "$output" == *"could not fetch InRelease"* ]]
     nothing_installed
+}
+
+@test "replay with the installed files changed: a record is still a record, signed or not" {
+    # signed record, files no longer matching: the older release is refused all the same
+    publish 20261214.0
+    "$U" >/dev/null
+    echo x >> "$R/usr/local/bin/containerd-shim-runsc-v1"
+    publish 20261207.0 "Thu, 17 Dec 2026 10:00:00 +0000"
+    run "$U"
+    [ "$status" -ne 0 ]; [[ "$output" == *"older than the recorded release-20261214.0"* ]] || { echo "$output"; return 1; }
+    # a record with no index date (from before signatures, or --unsigned onto nothing)
+    rm -rf "$R/usr/local/bin" "$R/var"; mkdir -p "$R/usr/local/bin"
+    tarball release-20261214.0
+    "$U" --unsigned >/dev/null 2>&1
+    ! grep -q '^indexdate' "$S" || return 1
+    echo x >> "$R/usr/local/bin/containerd-shim-runsc-v1"
+    run "$U"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"no longer match the record"*"release-20261214.0 (not verified by signature) is newer than the latest signed release, release-20261207.0"* ]] || { echo "$output"; return 1; }
+    grep -qx 'release release-20261214.0' "$S"
+    [ "$(cat "$R/usr/local/bin/runsc" | grep -c 20261207)" = 0 ]
+}
+
+@test "an unsigned copy whose name is not a release, or dated after today, does not hold back the signed release" {
+    publish 20261214.0
+    for name in zzz release-99999999.0; do
+        rm -rf "$R/usr/local/bin" "$R/var"; mkdir -p "$R/usr/local/bin"
+        tarball "$name"
+        "$U" --unsigned >/dev/null 2>&1
+        grep -qx "release $name" "$S"
+        run "$U" --check
+        [ "$status" -eq 10 ] || { echo "$name: $output"; return 1; }
+        run "$U"
+        [ "$status" -eq 0 ] || { echo "$name: $output"; return 1; }
+        [[ "$output" == *"does not read as a release: replacing it with the signed release-20261214.0"* ]] || { echo "$output"; return 1; }
+        grep -qx 'release release-20261214.0' "$S" && grep -qx 'source signed' "$S"
+    done
+}
+
+@test "the signed text must be the release suite's index, dated, and not from the future" {
+    SUITE=nightly publish 20261214.0
+    run "$U"
+    [ "$status" -ne 0 ]; [[ "$output" == *"not the release suite's"* ]] || { echo "$output"; return 1; }
+    publish 20261214.0
+    sed -i '/^Date:/d' "$G/dists/release/InRelease"
+    run "$U"
+    [ "$status" -ne 0 ]; [[ "$output" == *"no usable date"* ]] || { echo "$output"; return 1; }
+    publish 20261214.0 tomorrow
+    run "$U"
+    [ "$status" -ne 0 ]; [[ "$output" == *"no usable date"* ]] || { echo "$output"; return 1; }
+    publish 20261214.0 "$(date -u -d '+3 days' '+%a, %d %b %Y %H:%M:%S +0000')"
+    run "$U"
+    [ "$status" -ne 0 ]; [[ "$output" == *"dated in the future"* ]] || { echo "$output"; return 1; }
+    nothing_installed
+}
+
+@test "two runsc entries in the package index are refused, whatever their order" {
+    publish 20261214.0
+    p="$G/dists/release/main/binary-amd64/Packages"
+    printf '\nPackage: runsc\nVersion: 20261207.0\nFilename: pool/20261207.0/binary-amd64/runsc.deb\nSize: 1\nSHA256: %s\n' "$(printf '0%.0s' {1..64})" >> "$p"
+    sign
+    run "$U"
+    [ "$status" -ne 0 ]; [[ "$output" == *"more than one runsc"* ]] || { echo "$output"; return 1; }
+    nothing_installed
+}
+
+@test "a package whose /usr or /usr/bin is a link is refused" {
+    publish 20261214.0
+    w="$T/pkg2"; mkdir -p "$w/real/gvisor-bin" "$w/usr"
+    cp "$T/pkg/usr/bin/runsc" "$T/pkg/usr/bin/containerd-shim-runsc-v1" "$w/real/"; ln -s ../real "$w/usr/bin"
+    tar -cf "$G/pool/20261214.0/binary-amd64/runsc.deb" -C "$w" .
+    p="$G/dists/release/main/binary-amd64/Packages"
+    sed -i "s/^Size: .*/Size: $(stat -c %s "$G/pool/20261214.0/binary-amd64/runsc.deb")/; s/^SHA256: [0-9a-f]*$/SHA256: $(sha256sum < "$G/pool/20261214.0/binary-amd64/runsc.deb" | cut -d' ' -f1)/" "$p"
+    sign
+    run "$U"
+    [ "$status" -ne 0 ]; [[ "$output" == *"the package has no /usr/bin"* ]] || { echo "$output"; return 1; }
+    nothing_installed
+}
+
+@test "a kept key that is a link is not read: the key is fetched again and the link replaced" {
+    publish 20261214.0
+    mkdir -p "$(dirname "$K")"
+    echo "KEY $OTHER" > "$T/elsewhere"; ln -s "$T/elsewhere" "$K"
+    run "$U"
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [ ! -L "$K" ] && [ "$(cat "$K")" = "KEY $FPR" ] && [ "$(cat "$T/elsewhere")" = "KEY $OTHER" ]
 }

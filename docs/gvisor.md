@@ -25,16 +25,19 @@ sudo bin/update-runsc --unsigned # the bucket's latest tarball, on its checksum 
 **Signed, the default.** The only signature upstream publishes is on its apt repository, so the
 release is taken through that chain, without apt (needs `gpg`, and `dpkg-deb` or `bsdtar`):
 
-1. The suite's `InRelease` must carry a good signature by the pinned key (its fingerprint is
-   in the script; the key is fetched from gvisor.dev once, must be that key and no other, and is
-   kept in `/var/lib/claude-airlock/gvisor-archive-key.asc`). A revoked, expired or bad
-   signature beside it stops the run.
-2. The signed text names the package index's sha256; the index names the package's.
+1. The suite's `InRelease` must carry exactly one good signature, by the pinned key (its
+   fingerprint is in the script; the key is fetched from gvisor.dev once, must be that key and
+   no other, and is kept in `/var/lib/claude-airlock/gvisor-archive-key.asc`). A revoked,
+   expired or bad signature stops the run. The signed text must be the `release` suite's index,
+   with a date that is not in the future.
+2. The signed text names the package index's sha256; the index names the package's (one
+   `runsc` entry, no more).
 3. runsc, the shim and the helpers are taken from the package's `/usr/bin`. Nothing else in it
    is used and none of its scripts run.
 4. The unpacked runsc must report the release the signed index named.
 
-An index older than the last one seen, or a release older than the installed one, stops the run:
+An index older than the last one seen, or a release older than the recorded one (whether or
+not the installed files still match the record), stops the run:
 the repository's index carries no expiry, so a replayed one would otherwise bring back a release
 with known holes. Before trusting a change to the pinned fingerprint, compare it with
 `gpg --show-keys` on the key from a second source.
@@ -42,10 +45,13 @@ with known holes. Before trusting a change to the pinned fingerprint, compare it
 **Unsigned, on request.** `--unsigned` takes the tarball from the release bucket and checks it
 against the bucket's sha512: that shows the download is intact, not who published it. It is the
 only way to a point release (`<date>.1` and up, where fixes land between the weekly releases),
-which the apt repository does not carry. A run says when the bucket's latest tarball is not the
-signed release (`--check` then exits 10); the next signed release replaces it. A copy installed
-before signatures were checked counts as unsigned: the next plain run replaces it with the
-verified package of the same release.
+which the apt repository does not carry. A run notes when the bucket's latest tarball is not the
+signed release's. That note is the bucket's word, unsigned like the tarball: look at upstream's
+release list before acting on it; it never makes `--check` report something waiting. A copy taken
+this way stays until a newer signed release replaces it, as long as its name reads as a release
+dated today or earlier; any other name is replaced by the signed release at the next run. A copy
+installed before signatures were checked counts as unsigned: the next plain run replaces it with
+the verified package of the same release.
 
 It never runs the installed binaries as root. What is installed is known from its record
 (`/var/lib/claude-airlock/update-runsc.state`: the package's or tarball's checksum, whether it
