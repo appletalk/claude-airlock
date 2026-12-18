@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# bin/update-runsc: install and update gVisor's runsc from the release bucket. curl, tar and setpriv
+# bin/update-runsc --unsigned: install and update gVisor's runsc from the release bucket's tarball. curl, tar and setpriv
 # are stubbed, and /proc is a tree of this test's own (the "bucket" is two files here); file paths go under AIRLOCK_RUNSC_ROOT.
 
 setup() {
@@ -8,7 +8,10 @@ setup() {
     export AIRLOCK_RUNSC_ROOT="$T/root" CALLS="$T/calls" BUCKET="$T/bucket" RAN="$T/ran"
     R="$AIRLOCK_RUNSC_ROOT"
     mkdir -p "$R/usr/local/bin" "$BUCKET" "$T/bin"
-    U="$REPO/bin/update-runsc"
+    # These tests drive the tarball path (--unsigned); update-runsc-signed.bats has the default.
+    printf '#!/bin/bash\nexec "%s/bin/update-runsc" --unsigned "$@"\n' "$REPO" > "$T/update-runsc"
+    chmod +x "$T/update-runsc"
+    U="$T/update-runsc"
     S="$R/var/lib/claude-airlock/update-runsc.state"
     # curl ... -o FILE URL: the bucket's file of that name
     cat > "$T/bin/curl" <<'EOF'
@@ -70,8 +73,9 @@ proc() {  # proc <pid> <exe target>: a process running that file
         grep -qx "file $(sha256sum < "$R/usr/local/bin/$f" | cut -d' ' -f1) $f" "$S"
     done
     grep -qx "tarball $(cut -d' ' -f1 "$BUCKET/gvisor.tar.zstd.sha512")" "$S"
+    grep -qx 'source unsigned' "$S"
     grep -qx 'release release-20261019.0' "$S"
-    grep -q '  none -> release-20261019.0$' "$R/var/log/update-runsc.log"
+    grep -q '  none -> release-20261019.0 (unsigned: checksum only)$' "$R/var/log/update-runsc.log"
     run find "$R/usr/local/bin" -name '*.update-runsc.*'
     [ -z "$output" ]
     grep -q -- "--proto =https --proto-redir =https" "$CALLS"
@@ -138,7 +142,7 @@ proc() {  # proc <pid> <exe target>: a process running that file
     run "$U"
     [ "$status" -eq 0 ]
     [[ "$output" == *"installed runsc release-20261026.0 (was release-20261019.0)"* ]]
-    grep -q '  release-20261019.0 -> release-20261026.0$' "$R/var/log/update-runsc.log"
+    grep -q '  release-20261019.0 -> release-20261026.0 (unsigned: checksum only)$' "$R/var/log/update-runsc.log"
     [ "$(stat -c %i "$R/usr/local/bin/runsc")" != "$ino" ]
     grep -qx 'release release-20261026.0' "$S"
 }
@@ -333,11 +337,11 @@ proc() {  # proc <pid> <exe target>: a process running that file
     chmod 0777 "$R/usr/local/bin/runsc"
     release release-20261026.0
     run "$U"
-    [[ "$output" == *"installed runsc release-20261026.0 (was release-20261019.0) (reinstalled: the files no longer matched the record)"* ]]
-    grep -q '  release-20261019.0 -> release-20261026.0 (reinstalled: the files no longer matched the record)$' "$R/var/log/update-runsc.log"
+    [[ "$output" == *"installed runsc release-20261026.0 (was release-20261019.0) (unsigned: checksum only) (reinstalled: the files no longer matched the record)"* ]]
+    grep -q '  release-20261019.0 -> release-20261026.0 (unsigned: checksum only) (reinstalled: the files no longer matched the record)$' "$R/var/log/update-runsc.log"
     release release-20261026.0 ""
     "$U" >/dev/null
-    grep -q '  release-20261026.0: a new tarball with the same files, its checksum recorded$' "$R/var/log/update-runsc.log"
+    grep -q '  release-20261026.0: a new tarball with the same files, its checksum recorded (unsigned)$' "$R/var/log/update-runsc.log"
     [ "$(wc -l < "$R/var/log/update-runsc.log")" = 3 ]
 }
 
@@ -403,8 +407,8 @@ proc() {  # proc <pid> <exe target>: a process running that file
     printf '#!/bin/sh\necho mine\n' > "$R/usr/local/bin/runsc"; chmod 0755 "$R/usr/local/bin/runsc"
     release release-20261019.0
     run "$U"
-    [[ "$output" == *"(was none) (replaced a runsc with no record)"* ]]
-    grep -q '  none -> release-20261019.0 (replaced a runsc with no record)$' "$R/var/log/update-runsc.log"
+    [[ "$output" == *"(was none) (unsigned: checksum only) (replaced a runsc with no record)"* ]]
+    grep -q '  none -> release-20261019.0 (unsigned: checksum only) (replaced a runsc with no record)$' "$R/var/log/update-runsc.log"
 }
 
 @test "the downloaded runsc's error text reaches the terminal as printable characters only" {

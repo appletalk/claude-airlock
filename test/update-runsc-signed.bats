@@ -1,0 +1,375 @@
+#!/usr/bin/env bats
+# bin/update-runsc, the default path: the release through upstream's signed apt repository
+# (InRelease -> Packages -> runsc.deb), and how it sits beside --unsigned. curl serves files
+# from a directory keyed by URL; gpg and dpkg-deb are stand-ins (below); file paths go under
+# AIRLOCK_RUNSC_ROOT. The stand-in gpg only shows that the script asks the right questions and
+# acts on the answers: real signatures are checked on a host (docs/gvisor.md).
+
+FPR=6F1DF85E3A71C24918E727D56FC6D554E32BD943
+OTHER=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA
+
+setup() {
+    REPO="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
+    T="$BATS_TEST_TMPDIR"
+    export AIRLOCK_RUNSC_ROOT="$T/root" CALLS="$T/calls" WEB="$T/web" RAN="$T/ran"
+    R="$AIRLOCK_RUNSC_ROOT"
+    G="$WEB/storage.googleapis.com/gvisor/releases"
+    mkdir -p "$R/usr/local/bin" "$WEB" "$T/bin" "$R/proc/1"
+    ln -s /usr/bin/bash "$R/proc/1/exe"
+    U="$REPO/bin/update-runsc"
+    S="$R/var/lib/claude-airlock/update-runsc.state"
+    K="$R/var/lib/claude-airlock/gvisor-archive-key.asc"
+    L="$R/var/log/update-runsc.log"
+    : > "$CALLS"
+    # curl ... -o FILE URL: the file kept for that URL, or a failure (as -f would)
+    cat > "$T/bin/curl" <<'STUB'
+#!/bin/bash
+echo "curl $*" >> "$CALLS"
+while [ $# -gt 1 ]; do [ "$1" = -o ] && out=$2; shift; done
+f="$WEB/${1#https://}"
+[ -f "$f" ] || exit 22
+cp "$f" "$out"
+STUB
+    # gpg: a key file is lines "KEY <fingerprint>"; a signed file is a first line
+    # "SIGNED <fingerprint> [BADSIG|EXPKEYSIG|REVKEYSIG]" and then the signed text.
+    cat > "$T/bin/gpg" <<'STUB'
+#!/bin/bash
+echo "gpg $*" >> "$CALLS"
+[ ! -e /proc/self/fd/9 ] || echo "gpg: fd 9 inherited" >> "$CALLS"
+[ "$(stat -c %a "$GNUPGHOME")" = 700 ] || { echo "gpg: GNUPGHOME is $(stat -c %a "$GNUPGHOME")" >> "$CALLS"; exit 2; }
+out=""; args=("$@")
+for ((i = 0; i < ${#args[@]}; i++)); do [ "${args[i]}" = --output ] && out=${args[i+1]}; done
+last="${args[-1]}"
+case " $* " in
+    *" --import "*) grep '^KEY ' "$last" >> "$GNUPGHOME/keys" || exit 2 ;;
+    *" --fingerprint "*)
+        while read -r _ f; do printf 'pub:u:4096:1:XX:1:::u:::scESC::::::23::0:\nfpr:::::::::%s:\nuid:u::::1::X::k::::::::::0:\n' "$f"; done < "$GNUPGHOME/keys" ;;
+    *" --verify "*)
+        read -r w f how < "$last"
+        [ "$w" = SIGNED ] || { echo "[GNUPG:] NODATA 1"; exit 2; }
+        grep -qx "KEY $f" "$GNUPGHOME/keys" || { echo "[GNUPG:] ERRSIG X 1 10 01 0 9 $f"; echo "[GNUPG:] NO_PUBKEY X"; exit 2; }
+        case "$how" in
+            BADSIG) echo "[GNUPG:] BADSIG X k"; exit 1 ;;
+            EXPKEYSIG|REVKEYSIG) echo "[GNUPG:] $how X k"; echo "[GNUPG:] VALIDSIG $f 2026-12-16 1 0 4 0 1 10 01 $f"; exit 0 ;;
+        esac
+        echo "[GNUPG:] GOODSIG X k"; echo "[GNUPG:] VALIDSIG $f 2026-12-16 1 0 4 0 1 10 01 $f" ;;
+    *" --decrypt "*) tail -n +2 "$last" > "$out" ;;
+    *) exit 2 ;;
+esac
+STUB
+    # dpkg-deb --fsys-tarfile DEB: the package's data archive (the stand-in package is that tar)
+    cat > "$T/bin/dpkg-deb" <<'STUB'
+#!/bin/bash
+echo "dpkg-deb $*" >> "$CALLS"
+[ "$1" = --fsys-tarfile ] && cat "$2"
+STUB
+    cat > "$T/bin/setpriv" <<'STUB'
+#!/bin/bash
+while [[ "${1:-}" == --* ]]; do shift; done
+exec "$@"
+STUB
+    printf '#!/bin/bash\necho "${FAKE_ARCH:-x86_64}"\n' > "$T/bin/uname"
+    chmod +x "$T/bin/"*
+    export PATH="$T/bin:$PATH"
+    mkdir -p "$WEB/gvisor.dev"
+    echo "KEY $FPR" > "$WEB/gvisor.dev/archive.key"
+}
+
+# publish <version> [date] [file in the package's /usr/bin...]: the apt suite serves this release,
+# signed by $SIGNER (default: the pinned key); the bucket's tarball checksums say latest is it.
+publish() {
+    local v="$1" d="${2:-Wed, 16 Dec 2026 22:17:57 +0000}" w="$T/pkg" a="${DEBARCH:-amd64}" f
+    shift; [ $# -eq 0 ] || shift
+    rm -rf "$w"; mkdir -p "$w/usr/bin/gvisor-bin" "$w/etc/containerd" "$w/usr/share/doc"
+    printf '#!/bin/sh\necho ran >> "%s"\necho "runsc version release-%s"\necho spec: 1.2\n' "$RAN" "${BINVER:-$v}" > "$w/usr/bin/runsc"
+    chmod 0755 "$w/usr/bin/runsc"
+    echo "shim $v" > "$w/usr/bin/containerd-shim-runsc-v1"
+    echo "helper $v" > "$w/usr/bin/gvisor-bin/gvisor_sentry"
+    echo conf > "$w/etc/containerd/runsc.toml"; echo doc > "$w/usr/share/doc/copyright"
+    for f in "$@"; do mkdir -p "$w/usr/bin/$(dirname "$f")"; echo x > "$w/usr/bin/$f"; done
+    local pool="$G/pool/$v/binary-$a" idx="$G/dists/release/main/binary-$a"
+    mkdir -p "$pool" "$idx"
+    tar -cf "$pool/runsc.deb" -C "$w" .
+    {
+        printf 'Package: other\nVersion: 1\nFilename: pool/1/binary-%s/other.deb\nSHA256: %s\nSize: 1\n\n' "$a" "$(printf '0%.0s' {1..64})"
+        printf 'Package: runsc\nVersion: %s\nArchitecture: %s\nFilename: %s\n' "$v" "$a" "${FILENAME:-pool/$v/binary-$a/runsc.deb}"
+        printf 'Size: %s\nSHA256: %s\nSHA512: %s\n' "$(stat -c %s "$pool/runsc.deb")" "$(sha256sum < "$pool/runsc.deb" | cut -d' ' -f1)" "$(sha512sum < "$pool/runsc.deb" | cut -d' ' -f1)"
+    } > "$idx/Packages"
+    sign "$d"
+    mkdir -p "$G/release/latest/x86_64" "$G/release/$v/x86_64"
+    echo "$(printf '%s' "$v" | sha512sum | cut -d' ' -f1)  gvisor.tar.zstd" > "$G/release/$v/x86_64/gvisor.tar.zstd.sha512"
+    cp "$G/release/$v/x86_64/gvisor.tar.zstd.sha512" "$G/release/latest/x86_64/gvisor.tar.zstd.sha512"
+}
+# sign [date]: InRelease over the package index as it is now
+sign() {
+    local a="${DEBARCH:-amd64}" p="$G/dists/release/main/binary-${DEBARCH:-amd64}/Packages"
+    {
+        echo "SIGNED ${SIGNER:-$FPR}${SIGHOW:+ $SIGHOW}"
+        printf 'Origin: Example\nSuite: release\nDate: %s\nArchitectures: amd64 arm64\nComponents: main\n' "${1:-Wed, 16 Dec 2026 22:17:57 +0000}"
+        printf 'MD5Sum:\n %s %s main/binary-%s/Packages\n' "$(md5sum < "$p" | cut -d' ' -f1)" "$(stat -c %s "$p")" "$a"
+        printf 'SHA256:\n %s %s main/binary-other/Packages\n' "$(printf '1%.0s' {1..64})" 5
+        printf ' %s %s main/binary-%s/Packages\n' "$(sha256sum < "$p" | cut -d' ' -f1)" "$(stat -c %s "$p")" "$a"
+        printf 'SHA512:\n %s %s main/binary-%s/Packages\n' "$(printf '2%.0s' {1..128})" 5 "$a"
+    } > "$G/dists/release/InRelease"
+}
+# tarball <release>: what the bucket's latest tarball is now (for --unsigned)
+tarball() {
+    local w="$T/tb" rel="$G/release/latest/x86_64" v="$1"
+    rm -rf "$w"; mkdir -p "$w/gvisor-bin" "$rel"
+    printf '#!/bin/sh\necho "runsc version %s"\n' "$v" > "$w/runsc"; chmod 0755 "$w/runsc"
+    echo "shim $v tarball" > "$w/containerd-shim-runsc-v1"; echo "helper $v tarball" > "$w/gvisor-bin/gvisor_sentry"
+    tar --zstd -cf "$rel/gvisor.tar.zstd" -C "$w" runsc containerd-shim-runsc-v1 gvisor-bin
+    (cd "$rel" && sha512sum gvisor.tar.zstd > gvisor.tar.zstd.sha512)
+}
+fetched() { grep -q "^curl .*$1\$" "$CALLS"; }
+nothing_installed() { [ ! -e "$R/usr/local/bin/runsc" ] && [ ! -e "$S" ]; }
+
+@test "a first install: verified through the signed index, only the package's /usr/bin, the record and the log say signed" {
+    publish 20261214.0
+    run "$U"
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"installed runsc release-20261214.0 (was none) (signed)"* ]] || { echo "$output"; return 1; }
+    for f in runsc containerd-shim-runsc-v1 gvisor-bin/gvisor_sentry; do
+        [ "$(stat -c %a "$R/usr/local/bin/$f")" = 755 ] || { echo "$f"; return 1; }
+        grep -qx "file $(sha256sum < "$R/usr/local/bin/$f" | cut -d' ' -f1) $f" "$S"
+    done
+    [ "$(find "$R/usr/local/bin" -type f | wc -l)" = 3 ]
+    [ ! -e "$R/etc/containerd" ]
+    grep -qx "deb $(sha256sum < "$G/pool/20261214.0/binary-amd64/runsc.deb" | cut -d' ' -f1)" "$S"
+    grep -qx 'source signed' "$S"
+    grep -qx "indexdate $(date -u -d 'Wed, 16 Dec 2026 22:17:57 +0000' +%s)" "$S"
+    grep -qx 'release release-20261214.0' "$S"
+    grep -q '  none -> release-20261214.0 (signed)$' "$L"
+    # the key: fetched once, kept; the questions asked of gpg, in a private home, without the lock
+    [ "$(cat "$K")" = "KEY $FPR" ]
+    grep -q -- '--status-fd 1 --verify' "$CALLS" && grep -q -- '--decrypt' "$CALLS"
+    ! grep -q 'fd 9 inherited\|GNUPGHOME is' "$CALLS" || { cat "$CALLS"; return 1; }
+    grep -q -- "--proto =https --proto-redir =https" "$CALLS"
+    ! fetched 'gvisor.tar.zstd' || return 1
+    [ -z "$(find "$R/var/lib/claude-airlock" -maxdepth 1 -name 'tmp.*')" ]
+}
+
+@test "up to date: the index and two checksums are fetched, no package, the kept key is used, runsc never run" {
+    publish 20261214.0
+    "$U" >/dev/null
+    : > "$CALLS"; rm -f "$RAN"
+    run "$U"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"up to date: release-20261214.0 is the latest signed release"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"note:"* ]] || { echo "$output"; return 1; }
+    ! fetched runsc.deb || return 1
+    ! fetched archive.key || return 1
+    [ ! -e "$RAN" ]
+    run "$U" --check
+    [ "$status" -eq 0 ]
+}
+
+@test "--check: exit 10 with a signed update or nothing installed; installs nothing, keeps no key, fetches no package" {
+    publish 20261214.0
+    run "$U" --check
+    [ "$status" -eq 10 ]; [[ "$output" == *"runsc is not installed"* ]]
+    nothing_installed; [ ! -e "$K" ]; [ ! -e "$R/var/lib/claude-airlock" ]
+    "$U" >/dev/null
+    publish 20261221.0 "Wed, 23 Dec 2026 10:00:00 +0000"
+    : > "$CALLS"
+    run "$U" --check
+    [ "$status" -eq 10 ]
+    [[ "$output" == *"update available: release-20261221.0, signed (installed: release-20261214.0)"* ]] || { echo "$output"; return 1; }
+    ! fetched runsc.deb || return 1
+    grep -qx 'release release-20261214.0' "$S"
+    run "$U"
+    [ "$status" -eq 0 ]; [[ "$output" == *"installed runsc release-20261221.0 (was release-20261214.0) (signed)"* ]]
+}
+
+@test "a signature that is bad, by another key, or by an expired or revoked key installs nothing" {
+    for how in BADSIG EXPKEYSIG REVKEYSIG; do
+        SIGHOW=$how publish 20261214.0
+        run "$U"
+        [ "$status" -ne 0 ] || { echo "$how accepted"; return 1; }
+        [[ "$output" == *"not validly signed by $FPR"* ]] || { echo "$how: $output"; return 1; }
+        nothing_installed; [ ! -e "$K" ]
+    done
+    SIGNER=$OTHER publish 20261214.0
+    : > "$CALLS"
+    run "$U"
+    [ "$status" -ne 0 ]; [[ "$output" == *"not validly signed"* ]]
+    nothing_installed
+    ! fetched Packages || return 1
+}
+
+@test "an unsigned InRelease installs nothing" {
+    publish 20261214.0
+    sed -i 1d "$G/dists/release/InRelease"
+    run "$U"
+    [ "$status" -ne 0 ]; [[ "$output" == *"not validly signed"* ]]
+    nothing_installed
+}
+
+@test "the key must be the pinned one alone: another key, or the pinned one with a second beside it, is refused" {
+    publish 20261214.0
+    echo "KEY $OTHER" > "$WEB/gvisor.dev/archive.key"
+    SIGNER=$OTHER sign
+    run "$U"
+    [ "$status" -ne 0 ]; [[ "$output" == *"is not $FPR alone"* ]] || { echo "$output"; return 1; }
+    nothing_installed; [ ! -e "$K" ]
+    printf 'KEY %s\nKEY %s\n' "$FPR" "$OTHER" > "$WEB/gvisor.dev/archive.key"
+    : > "$CALLS"
+    run "$U"
+    [ "$status" -ne 0 ]; [[ "$output" == *"is not $FPR alone"* ]]
+    nothing_installed
+    ! fetched InRelease || return 1
+}
+
+@test "a kept key that was swapped is refused, and names the file" {
+    publish 20261214.0
+    "$U" >/dev/null
+    echo "KEY $OTHER" > "$K"
+    publish 20261221.0 "Wed, 23 Dec 2026 10:00:00 +0000"
+    SIGNER=$OTHER sign "Wed, 23 Dec 2026 10:00:00 +0000"
+    run "$U"
+    [ "$status" -ne 0 ]; [[ "$output" == *"$K) is not $FPR alone"* ]] || { echo "$output"; return 1; }
+    grep -qx 'release release-20261214.0' "$S"
+}
+
+@test "a package index or a package that does not match what was signed installs nothing" {
+    publish 20261214.0
+    echo >> "$G/dists/release/main/binary-amd64/Packages"
+    run "$U"
+    [ "$status" -ne 0 ]; [[ "$output" == *"package index does not match the signed index"* ]] || { echo "$output"; return 1; }
+    nothing_installed
+    publish 20261214.0
+    echo x >> "$G/pool/20261214.0/binary-amd64/runsc.deb"
+    : > "$CALLS"
+    run "$U"
+    [ "$status" -ne 0 ]; [[ "$output" == *"package does not match the signed index"* ]] || { echo "$output"; return 1; }
+    nothing_installed
+    ! grep -q '^dpkg-deb' "$CALLS" || return 1
+}
+
+@test "the signed index must name the package where it belongs: another path or a junk version is refused" {
+    FILENAME='pool/../../other/runsc.deb' publish 20261214.0
+    run "$U"
+    [ "$status" -ne 0 ]; [[ "$output" == *"unexpected file"* ]] || { echo "$output"; return 1; }
+    publish '2026;x'
+    : > "$CALLS"
+    run "$U"
+    [ "$status" -ne 0 ]; [[ "$output" == *"no usable runsc version"* ]] || { echo "$output"; return 1; }
+    nothing_installed
+    ! fetched runsc.deb || return 1
+}
+
+@test "the unpacked runsc must be the release the signed index named" {
+    BINVER=20261109.0 publish 20261214.0
+    run "$U"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"says it is release-20261109.0, the signed index named release-20261214.0"* ]] || { echo "$output"; return 1; }
+    nothing_installed
+}
+
+@test "a package with anything else in its /usr/bin is refused" {
+    publish 20261214.0 "" evil
+    run "$U"
+    [ "$status" -ne 0 ]; [[ "$output" == *"the package holds evil"* ]] || { echo "$output"; return 1; }
+    nothing_installed
+}
+
+@test "replay: an index older than the last one seen, or an older release, is refused and changes nothing" {
+    publish 20261214.0
+    "$U" >/dev/null
+    before="$(sha256sum < "$S")"
+    : > "$CALLS"
+    publish 20261221.0 "Tue, 15 Dec 2026 10:00:00 +0000"
+    run "$U"
+    [ "$status" -ne 0 ]; [[ "$output" == *"older than the last one seen"* ]] || { echo "$output"; return 1; }
+    publish 20261207.0 "Thu, 17 Dec 2026 10:00:00 +0000"
+    run "$U"
+    [ "$status" -ne 0 ]; [[ "$output" == *"offers release-20261207.0, older than the installed release-20261214.0"* ]] || { echo "$output"; return 1; }
+    run "$U" --check
+    [ "$status" -ne 0 ] && [ "$status" -ne 10 ]
+    [ "$(sha256sum < "$S")" = "$before" ]
+    ! fetched runsc.deb || { cat "$CALLS"; return 1; }
+}
+
+@test "a point release: said when the bucket's latest is not the signed release; --check exits 10; --unsigned takes it" {
+    publish 20261214.0
+    "$U" >/dev/null
+    tarball release-20261214.2
+    run "$U"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"up to date"*"note: the bucket's latest tarball is not the signed release 20261214.0"*"--unsigned"* ]] || { echo "$output"; return 1; }
+    run "$U" --check
+    [ "$status" -eq 10 ]
+    run "$U" --unsigned
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"installed runsc release-20261214.2 (was release-20261214.0) (unsigned: checksum only)"* ]] || { echo "$output"; return 1; }
+    grep -qx 'source unsigned' "$S"
+    ! grep -q '^indexdate\|^deb ' "$S" || return 1
+    grep -q '  release-20261214.0 -> release-20261214.2 (unsigned: checksum only)$' "$L"
+    # the signed release is now the older one: nothing to do, no downgrade
+    run "$U"
+    [ "$status" -eq 0 ]
+    [[ "$output" == *"(taken with --unsigned) is newer than the latest signed release, release-20261214.0"* ]] || { echo "$output"; return 1; }
+    run "$U" --check
+    [ "$status" -eq 0 ]
+    grep -qx 'release release-20261214.2' "$S"
+}
+
+@test "an unsigned install of the signed release is replaced by the verified one" {
+    publish 20261214.0
+    tarball release-20261214.0
+    "$U" --unsigned >/dev/null 2>&1
+    grep -qx 'source unsigned' "$S"
+    run "$U" --check
+    [ "$status" -eq 10 ]; [[ "$output" == *"was not verified by signature"* ]] || { echo "$output"; return 1; }
+    run "$U"
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    grep -qx 'source signed' "$S"
+    [ "$(cat "$R/usr/local/bin/containerd-shim-runsc-v1")" = "shim 20261214.0" ]
+}
+
+@test "a newer signed release replaces an unsigned point release" {
+    publish 20261214.0
+    tarball release-20261214.2
+    "$U" --unsigned >/dev/null 2>&1
+    publish 20261221.0 "Wed, 23 Dec 2026 10:00:00 +0000"
+    run "$U"
+    [ "$status" -eq 0 ]; [[ "$output" == *"installed runsc release-20261221.0 (was release-20261214.2) (signed)"* ]] || { echo "$output"; return 1; }
+}
+
+@test "running gVisor boxes stop a signed update before the package is fetched" {
+    publish 20261214.0
+    "$U" >/dev/null
+    publish 20261221.0 "Wed, 23 Dec 2026 10:00:00 +0000"
+    mkdir -p "$R/proc/77"; ln -s "$R/usr/local/bin/gvisor-bin/gvisor_sentry" "$R/proc/77/exe"
+    : > "$CALLS"
+    run "$U"
+    [ "$status" -ne 0 ]; [[ "$output" == *"gVisor box process(es) running"* ]]
+    ! fetched runsc.deb || return 1
+    grep -qx 'release release-20261214.0' "$S"
+}
+
+@test "an architecture upstream does not sign for says so and points at --unsigned" {
+    publish 20261214.0
+    FAKE_ARCH=riscv64 run "$U"
+    [ "$status" -ne 0 ]; [[ "$output" == *"no signed release for riscv64"*"--unsigned"* ]] || { echo "$output"; return 1; }
+    nothing_installed
+}
+
+@test "arm64: the index and package of that architecture" {
+    DEBARCH=arm64 publish 20261214.0
+    FAKE_ARCH=aarch64 run "$U"
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    fetched 'dists/release/main/binary-arm64/Packages' && fetched 'pool/20261214.0/binary-arm64/runsc.deb'
+}
+
+@test "the signing key or the index unreachable is a stop that says which" {
+    publish 20261214.0
+    rm "$WEB/gvisor.dev/archive.key"
+    run "$U"
+    [ "$status" -ne 0 ]; [[ "$output" == *"could not fetch the signing key"* ]]
+    echo "KEY $FPR" > "$WEB/gvisor.dev/archive.key"
+    rm "$G/dists/release/InRelease"
+    run "$U"
+    [ "$status" -ne 0 ]; [[ "$output" == *"could not fetch InRelease"* ]]
+    nothing_installed
+}

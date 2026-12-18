@@ -1,22 +1,35 @@
 #!/usr/bin/env bash
-# update-runsc: install or update gVisor (runsc) from Google's release bucket, for boxes that run
-# under it (docs/gvisor.md). Root; `make install-agents` runs it, or run it by hand.
+# update-runsc: install or update gVisor (runsc) from upstream, for boxes that run under it
+# (docs/gvisor.md). Root; `make install-agents` runs it, or run it by hand.
 #
-#   sudo update-runsc            install, update to the latest release, or repair an installed
-#                                copy that no longer matches what was installed
+#   sudo update-runsc            install, update to the latest signed release, or repair an
+#                                installed copy that no longer matches what was installed
 #   sudo update-runsc --check    say whether anything is waiting; exit 10 if so
 #   sudo update-runsc --first    install when nothing is installed, else only --check (what
 #                                install-agents runs: it never replaces a runtime on its own)
 #   sudo update-runsc --force    go ahead even while gVisor boxes are running
+#   sudo update-runsc --unsigned take the bucket's latest tarball on its checksum alone (a
+#                                point release, which upstream does not sign; see below)
 #
 # It tracks the latest release. Most distributions don't package gVisor, so it comes from
-# upstream: the tarball, never the loose binaries (upstream stopped publishing those while the
-# tarball kept moving; fetching them installs a stale build, checksum-verified and exit 0). The
-# checksum file is fetched first, so an unchanged upstream costs a few bytes rather than a 120 MB
-# download. Every change is logged to $LOG.
+# upstream. Every change is logged to $LOG.
 #
-# The checksum comes from the same bucket as the tarball: it proves the download is intact, not
-# who published it.
+# Signed, the default: the only signature upstream publishes is on its apt repository, so the
+# release is taken through that chain, without apt. The suite's InRelease must carry a good
+# signature by the pinned key ($FPR; the key itself is fetched once, must be that key alone,
+# and is kept beside the record); the signed text names the package index's sha256, the index
+# names the package's (runsc.deb), and runsc, its shim and the gvisor-bin/ helpers are taken
+# out of that package (nothing else in it is used, and none of its scripts run). The unpacked
+# runsc must report the version the signed index named. An index older than the last one seen,
+# or a release older than the installed one, stops the run: a replayed index would otherwise
+# bring back a release with known holes. An unchanged upstream costs two small downloads.
+#
+# Unsigned, on request (--unsigned): the tarball from the release bucket, never the loose
+# binaries (upstream stopped publishing those while the tarball kept moving; fetching them
+# installs a stale build, checksum-verified and exit 0). Its checksum comes from the same
+# bucket: it proves the download is intact, not who published it. It is the only way to a
+# point release (<date>.1 and up, where security fixes have landed), which the apt repository
+# does not carry; a run says when the bucket's latest is not the signed release.
 #
 # The installed binaries are never run as root here (the agent users run boxes under runsc; one
 # they could change must not become root's code). What is installed is known from $STATE: the
@@ -33,9 +46,17 @@ umask 022
 
 ROOT="${AIRLOCK_RUNSC_ROOT:-}"   # test hook: file paths go under it (commands are stubbed); never set in use
 ARCH="$(uname -m)"
-URL="https://storage.googleapis.com/gvisor/releases/release/latest/${ARCH}"
+BASE="https://storage.googleapis.com/gvisor/releases"
+URL="$BASE/release/latest/${ARCH}"
+SUITE="$BASE/dists/release"
+# The key that signs the apt repository ("The gVisor Authors", RSA 4096, made 2019-07-10).
+# Compare with `gpg --show-keys` on the key from a second source before trusting a change here.
+FPR=6F1DF85E3A71C24918E727D56FC6D554E32BD943
+KEY_URL="https://gvisor.dev/archive.key"
+case "$ARCH" in x86_64) DEB_ARCH=amd64 ;; aarch64) DEB_ARCH=arm64 ;; *) DEB_ARCH="" ;; esac
 DEST="$ROOT/usr/local/bin"
 STATE="$ROOT/var/lib/claude-airlock/update-runsc.state"
+KEY="$(dirname "$STATE")/gvisor-archive-key.asc"   # the fetched key, kept once it has verified a release
 LOG="$ROOT/var/log/update-runsc.log"
 PROC="$ROOT/proc"
 # What the tarball may hold: the runtime and its containerd shim, and gVisor's helpers in their
@@ -43,14 +64,15 @@ PROC="$ROOT/proc"
 allowed() { case "$1" in runsc|containerd-shim-runsc-v1|gvisor-bin/[A-Za-z0-9]*) [[ "$1" =~ ^[A-Za-z0-9/._-]+$ && "$1" != *..* ]] ;; *) false ;; esac; }
 die() { echo "update-runsc: $*" >&2; exit 1; }
 
-mode=update force=0
+mode=update force=0 unsigned=0
 for a in "$@"; do
     case "$a" in
         --check) mode=check ;;
         --first) mode=first ;;
         --force) force=1 ;;
+        --unsigned) unsigned=1 ;;
         -h|--help) sed -n '2,/^set -euo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
-        *) echo "usage: ${0##*/} [--check | --first] [--force]" >&2; exit 2 ;;
+        *) echo "usage: ${0##*/} [--check | --first] [--force] [--unsigned]" >&2; exit 2 ;;
     esac
 done
 [ -n "$ROOT" ] || [ "$EUID" -eq 0 ] || die "run as root: sudo ${0##*/}"
@@ -147,43 +169,162 @@ fi
 # Also sweep staged files an interrupted install left behind.
 trap 'rm -rf "$tmp"; find "$DEST" -name "*.update-runsc.$$" -delete 2>/dev/null || true' EXIT
 
-fetch() { curl 9>&- -fsSL --proto '=https' --proto-redir '=https' --retry 3 -o "$tmp/$1" "$URL/$1" || die "could not fetch $1 from $URL"; }
-fetch gvisor.tar.zstd.sha512
-remote_sum="$(awk '{ print $1; exit }' "$tmp/gvisor.tar.zstd.sha512")"
-[[ "$remote_sum" =~ ^[0-9a-f]{128}$ ]] || die "the checksum file from $URL is not a sha512"
+# get <url> <file under $tmp>: https only, redirects too; nothing of the caller's curl config.
+get() { curl 9>&- -q -fsSL --proto '=https' --proto-redir '=https' --retry 3 -o "$tmp/$2" "$1"; }
+fetch() { get "$URL/$1" "$1" || die "could not fetch $1 from $URL"; }
+# older <a> <b>: release a sorts before release b (release-<date>.<n>, by version order).
+older() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n 1)" = "$1" ]; }
 
-if [ -n "$installed" ] && [ "$remote_sum" = "$(rec tarball || true)" ]; then
-    echo "up to date: the upstream tarball is unchanged since the last install"
-    exit 0
-fi
-if [ "$mode" = check ]; then
-    if [ -n "$installed" ]; then echo "update available: the upstream tarball differs from the last install ($cmd)"
-    elif [ "$present" = 1 ]; then echo "the runsc in $DEST doesn't match this script's record ($cmd reinstalls it)"
-    else echo "runsc is not installed ($cmd installs it)"; fi
-    exit 10
-fi
-
-no_boxes
-fetch gvisor.tar.zstd
-[ "$(sha512sum < "$tmp/gvisor.tar.zstd" | cut -d' ' -f1)" = "$remote_sum" ] \
-    || die "the tarball does not match its checksum; nothing installed"
+# The signed index: sets s_ver (the release it names, as <date>.<n>), s_file, s_sha, s_size (the
+# package) and s_date (when the index was signed, in seconds). Stops unless every step holds.
+signed_index() {
+    local keyfile="$KEY" fresh=0 fprs rc=0 want got d
+    [ -n "$DEB_ARCH" ] || die "no signed release for $ARCH (amd64 and arm64 only); --unsigned takes the tarball on its checksum alone"
+    command -v gpg >/dev/null || die "gpg is missing (gnupg): the release is verified by its signature; --unsigned takes the tarball on its checksum alone"
+    if [ ! -f "$keyfile" ] || [ -L "$keyfile" ]; then
+        get "$KEY_URL" key.asc || die "could not fetch the signing key from $KEY_URL"
+        keyfile="$tmp/key.asc" fresh=1
+    fi
+    export GNUPGHOME="$tmp/gnupg"
+    mkdir -m 0700 "$GNUPGHOME"
+    gpg 9>&- --batch --quiet --import "$keyfile" 2>/dev/null || die "could not read the signing key ($keyfile)"
+    # every primary key in it: the pinned one and no other
+    fprs="$(gpg 9>&- --batch --with-colons --fingerprint 2>/dev/null | awk -F: '$1 == "pub" { p = 1 } $1 == "sub" { p = 0 } $1 == "fpr" && p { print $10; p = 0 }')"
+    [ "$fprs" = "$FPR" ] || die "the signing key ($([ "$fresh" = 1 ] && echo "$KEY_URL" || echo "$KEY")) is not $FPR alone; nothing installed"
+    get "$SUITE/InRelease" InRelease || die "could not fetch InRelease from $SUITE"
+    # VALIDSIG <signing key> ... <primary key>: the primary must be the pinned key, and no
+    # revoked, expired or bad signature may appear beside it.
+    gpg 9>&- --batch --status-fd 1 --verify "$tmp/InRelease" 2>/dev/null > "$tmp/status" || rc=$?
+    awk -v f="$FPR" '$2 == "VALIDSIG" && $NF == f { ok = 1 }
+        $2 ~ /^(REVKEYSIG|EXPKEYSIG|EXPSIG|BADSIG|ERRSIG|ERROR|FAILURE|NODATA)$/ { bad = 1 }
+        END { exit !(ok && !bad) }' "$tmp/status" && [ "$rc" = 0 ] \
+        || die "InRelease from $SUITE is not validly signed by $FPR; nothing installed"
+    # Only the text the signature covers is read from here on.
+    gpg 9>&- --batch --quiet --output "$tmp/Release" --decrypt "$tmp/InRelease" 2>/dev/null \
+        || die "could not take the signed text out of InRelease; nothing installed"
+    d="$(awk '/^Date:/ { sub(/^Date:[ \t]*/, ""); print; exit }' "$tmp/Release")"
+    s_date="$(date -u -d "$d" +%s 2>/dev/null)" || s_date=""
+    [[ "$s_date" =~ ^[0-9]+$ ]] || die "the signed index has no usable date; nothing installed"
+    # " <sha256> <size> <path>" lines under "SHA256:"
+    want="$(awk -v p="main/binary-$DEB_ARCH/Packages" '
+        /^SHA256:/ { s = 1; next } /^[^ ]/ { s = 0 }
+        s && $3 == p { print $1, $2; exit }' "$tmp/Release")"
+    [[ "$want" =~ ^[0-9a-f]{64}\ [0-9]+$ ]] || die "the signed index names no sha256 for main/binary-$DEB_ARCH/Packages; nothing installed"
+    get "$SUITE/main/binary-$DEB_ARCH/Packages" Packages || die "could not fetch the package index from $SUITE"
+    got="$(sha256sum < "$tmp/Packages" | cut -d' ' -f1) $(stat -c %s "$tmp/Packages")"
+    [ "$got" = "$want" ] || die "the package index does not match the signed index; nothing installed"
+    # the runsc stanza: one "Field: value" per line, stanzas parted by an empty line
+    read -r s_ver s_file s_sha s_size _ < <(awk '
+        function out() { if (pkg == "runsc" && !done) { print ver, file, sha, size; done = 1 } pkg = ver = file = sha = size = "" }
+        /^$/ { out(); next }
+        $1 == "Package:" { pkg = $2 } $1 == "Version:" { ver = $2 } $1 == "Filename:" { file = $2 }
+        $1 == "SHA256:" { sha = $2 } $1 == "Size:" { size = $2 }
+        END { out() }' "$tmp/Packages") || true
+    [[ "${s_ver:-}" =~ ^[0-9]{8}(\.[0-9]{1,4})?$ ]] || die "the package index names no usable runsc version; nothing installed"
+    [ "${s_file:-}" = "pool/$s_ver/binary-$DEB_ARCH/runsc.deb" ] || die "the package index names an unexpected file for runsc $s_ver; nothing installed"
+    [[ "${s_sha:-}" =~ ^[0-9a-f]{64}$ && "${s_size:-}" =~ ^[0-9]+$ ]] || die "the package index has no sha256 and size for runsc $s_ver; nothing installed"
+    # The key is kept once it has verified a release (a check changes nothing, so it keeps none).
+    if [ "$fresh" = 1 ] && [ "$mode" != check ]; then
+        install -m 0644 "$tmp/key.asc" "$KEY.new" && mv -f "$KEY.new" "$KEY"
+    fi
+}
+# Is the bucket's latest tarball the signed release's? When it isn't, upstream has published
+# something newer without a signature (a point release). Says so; never stops the run.
+point_release_note() {
+    local a b
+    get "$URL/gvisor.tar.zstd.sha512" latest.sha512 2>/dev/null && get "$BASE/release/$s_ver/$ARCH/gvisor.tar.zstd.sha512" signed.sha512 2>/dev/null || return 1
+    a="$(awk '{ print $1; exit }' "$tmp/latest.sha512")" b="$(awk '{ print $1; exit }' "$tmp/signed.sha512")"
+    [[ "$a" =~ ^[0-9a-f]{128}$ && "$b" =~ ^[0-9a-f]{128}$ ]] || return 1
+    [ "$a" != "$b" ] || return 1
+    [ "$a" != "$(rec tarball || true)" ] || return 1      # the one installed with --unsigned
+    echo "note: the bucket's latest tarball is not the signed release $s_ver: upstream has a newer build it does not sign (a point release). $cmd --unsigned takes it on its checksum alone"
+}
 
 mkdir -m 0700 "$tmp/new"
-tar 9>&- --zstd -xf "$tmp/gvisor.tar.zstd" -C "$tmp/new" --no-same-owner || die "could not unpack the tarball (is zstd installed?)"
+if [ "$unsigned" = 1 ]; then
+    fetch gvisor.tar.zstd.sha512
+    remote_sum="$(awk '{ print $1; exit }' "$tmp/gvisor.tar.zstd.sha512")"
+    [[ "$remote_sum" =~ ^[0-9a-f]{128}$ ]] || die "the checksum file from $URL is not a sha512"
+
+    if [ -n "$installed" ] && [ "$remote_sum" = "$(rec tarball || true)" ]; then
+        echo "up to date: the upstream tarball is unchanged since the last install"
+        exit 0
+    fi
+    if [ "$mode" = check ]; then
+        if [ -n "$installed" ]; then echo "update available: the upstream tarball differs from the last install ($cmd --unsigned)"
+        elif [ "$present" = 1 ]; then echo "the runsc in $DEST doesn't match this script's record ($cmd reinstalls it)"
+        else echo "runsc is not installed ($cmd installs it)"; fi
+        exit 10
+    fi
+
+    no_boxes
+    echo "update-runsc: taking the tarball on its checksum alone (--unsigned): intact, not proven upstream's" >&2
+    fetch gvisor.tar.zstd
+    [ "$(sha512sum < "$tmp/gvisor.tar.zstd" | cut -d' ' -f1)" = "$remote_sum" ] \
+        || die "the tarball does not match its checksum; nothing installed"
+    tar 9>&- --zstd -xf "$tmp/gvisor.tar.zstd" -C "$tmp/new" --no-same-owner || die "could not unpack the tarball (is zstd installed?)"
+    source_line="tarball $remote_sum" what="tarball"
+else
+    signed_index
+    signed_rel="release-$s_ver"
+    seen="$(rec indexdate || true)"
+    if [[ "$seen" =~ ^[0-9]+$ ]] && [ "$s_date" -lt "$seen" ]; then
+        die "the signed index is older than the last one seen (a replayed index?); nothing installed"
+    fi
+    if [ -n "$installed" ]; then
+        if [ "$signed_rel" = "$installed" ] && [ "$(rec source || true)" = signed ]; then
+            echo "up to date: $installed is the latest signed release"
+            if point_release_note && [ "$mode" = check ]; then exit 10; fi
+            exit 0
+        fi
+        if older "$signed_rel" "$installed"; then
+            [ "$(rec source || true)" != signed ] \
+                || die "the signed index offers $signed_rel, older than the installed $installed (a replayed index?); nothing installed"
+            echo "up to date: the installed $installed (taken with --unsigned) is newer than the latest signed release, $signed_rel"
+            exit 0
+        fi
+    fi
+    if [ "$mode" = check ]; then
+        if [ -n "$installed" ] && [ "$signed_rel" = "$installed" ]; then echo "the installed $installed was not verified by signature: the signed release is waiting ($cmd)"
+        elif [ -n "$installed" ]; then echo "update available: $signed_rel, signed (installed: $installed) ($cmd)"
+        elif [ "$present" = 1 ]; then echo "the runsc in $DEST doesn't match this script's record ($cmd reinstalls it)"
+        else echo "runsc is not installed ($cmd installs it)"; fi
+        exit 10
+    fi
+
+    no_boxes
+    get "$BASE/$s_file" runsc.deb || die "could not fetch $s_file from $BASE"
+    [ "$(stat -c %s "$tmp/runsc.deb")" = "$s_size" ] && [ "$(sha256sum < "$tmp/runsc.deb" | cut -d' ' -f1)" = "$s_sha" ] \
+        || die "the package does not match the signed index; nothing installed"
+    # Its files only, never its scripts: the data archive, unpacked aside; /usr/bin of it is
+    # the tarball's layout (runsc, its shim, gvisor-bin/). The rest (a containerd config,
+    # documentation) is not used.
+    mkdir -m 0700 "$tmp/deb"
+    if command -v dpkg-deb >/dev/null; then
+        dpkg-deb 9>&- --fsys-tarfile "$tmp/runsc.deb" | tar 9>&- -xf - -C "$tmp/deb" --no-same-owner || die "could not unpack the package"
+    elif command -v bsdtar >/dev/null; then
+        bsdtar 9>&- -xOf "$tmp/runsc.deb" 'data.tar*' | bsdtar 9>&- -xf - -C "$tmp/deb" --no-same-owner || die "could not unpack the package"
+    else
+        die "dpkg-deb or bsdtar (libarchive) is needed to unpack the package; nothing installed"
+    fi
+    [ -d "$tmp/deb/usr/bin" ] && [ ! -L "$tmp/deb/usr" ] && [ ! -L "$tmp/deb/usr/bin" ] || die "the package has no /usr/bin; nothing installed"
+    rmdir "$tmp/new" && mv "$tmp/deb/usr/bin" "$tmp/new" && chmod 0700 "$tmp/new"
+    source_line="deb $s_sha" what="package"
+fi
 chmod -R go-w "$tmp/new"
 files=()
 while IFS= read -r -d '' p; do
     rel="${p#"$tmp/new/"}"
     [ -d "$p" ] && [ ! -L "$p" ] && continue
     if ! { [ -f "$p" ] && [ ! -L "$p" ] && allowed "$rel"; }; then
-        die "the tarball holds $(printf %q "$rel" | cut -c1-200), which isn't runsc, its shim or a gvisor-bin/ helper; nothing installed"
+        die "the $what holds $(printf %q "$rel" | cut -c1-200), which isn't runsc, its shim or a gvisor-bin/ helper; nothing installed"
     fi
     files+=("$rel")
 done < <(find "$tmp/new" -mindepth 1 -print0)
-[ -f "$tmp/new/runsc" ] || die "the tarball has no runsc; nothing installed"
+[ -f "$tmp/new/runsc" ] || die "the $what has no runsc; nothing installed"
 
-# The new release's name, from the new binary, run as nobody: the checksum shows the download is
-# intact, not whose it is, so it doesn't run as root before it is installed. A copy of runsc alone
+# The new release's name, from the new binary, run as nobody: a checksum shows the download is
+# intact, not whose it is, so it doesn't run as root before it is installed (signed or not). A copy of runsc alone
 # is reachable for nobody (the unpacked tree stays root's).
 mkdir -m 0755 "$tmp/ver" && cp "$tmp/new/runsc" "$tmp/ver/runsc" && chmod 0755 "$tmp/ver/runsc"
 chmod 0711 "$tmp"
@@ -195,10 +336,15 @@ if ! [[ "$candidate" =~ ^[A-Za-z0-9._-]+$ ]]; then
     [ -z "$why" ] || why=" ($why)"
     die "the unpacked runsc reports no version$why; nothing installed"
 fi
+if [ "$unsigned" = 0 ] && [ "$candidate" != "$signed_rel" ]; then
+    die "the unpacked runsc says it is $candidate, the signed index named $signed_rel; nothing installed"
+fi
 
 new_state="$tmp/state"
 {
-    echo "tarball $remote_sum"
+    echo "$source_line"
+    echo "source $([ "$unsigned" = 1 ] && echo unsigned || echo signed)"
+    [ "$unsigned" = 1 ] || echo "indexdate $s_date"
     echo "release $candidate"
     for rel in "${files[@]}"; do echo "file $(sha256sum < "$tmp/new/$rel" | cut -d' ' -f1) $rel"; done
 } > "$new_state"
@@ -211,7 +357,7 @@ done
 install -d -m 0755 "$(dirname "$STATE")" "$(dirname "$LOG")"
 if [ "$same" = 1 ] && [ "$candidate" = "$installed" ]; then
     install -m 0644 "$new_state" "$STATE.new" && mv -f "$STATE.new" "$STATE"
-    printf '%s  %s: a new tarball with the same files, its checksum recorded\n' "$(date -Is)" "$candidate" >> "$LOG"
+    printf '%s  %s: a new %s with the same files, its checksum recorded%s\n' "$(date -Is)" "$candidate" "$what" "$([ "$unsigned" = 1 ] && echo " (unsigned)" || echo " (signed)")" >> "$LOG"
     echo "already on $candidate: checksum recorded, nothing installed"
     exit 0
 fi
@@ -230,8 +376,9 @@ for rel in "${files[@]}"; do
     mv -f "$dst.update-runsc.$$" "$dst"
 done
 install -m 0644 "$new_state" "$STATE.new" && mv -f "$STATE.new" "$STATE"
-note=""
-if [ -n "$recorded" ] && [ -z "$installed" ]; then note=" (reinstalled: the files no longer matched the record)"
-elif [ -z "$recorded" ] && [ "$present" = 1 ]; then note=" (replaced a runsc with no record)"; fi
+note="$([ "$unsigned" = 1 ] && echo " (unsigned: checksum only)" || echo " (signed)")"
+if [ -n "$recorded" ] && [ -z "$installed" ]; then note="$note (reinstalled: the files no longer matched the record)"
+elif [ -z "$recorded" ] && [ "$present" = 1 ]; then note="$note (replaced a runsc with no record)"; fi
 printf '%s  %s -> %s%s\n' "$(date -Is)" "${recorded:-none}" "$candidate" "$note" >> "$LOG"
 echo "installed runsc $candidate (was ${recorded:-none})$note"
+[ "$unsigned" = 1 ] || point_release_note || true
