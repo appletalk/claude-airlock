@@ -115,6 +115,86 @@ assert_proxy_box() {
   refute launched
 }
 
+# A proxy may hand its client the socket (the runtime reads owner, group and mode only). The
+# directories then prove root put it there: every one root's, and its own not writable by you.
+@test "a proxy socket owned by you is taken when you cannot write its directory" {
+  [ "$(id -u)" != 0 ] || skip "root can write any directory"
+  p="$(mkproj pown)"
+  mksock "$SD/own.sock"; owns "$(id -u)" "$SD/own.sock"
+  chmod 555 "$SD"
+  run _launch "$p" egress proxy "$SD/own.sock"
+  [ "$status" -eq 0 ] || { echo "$output"; chmod 755 "$SD"; return 1; }
+  run _launch "$p" egress show
+  [[ "$output" == *"proxy socket: $SD/own.sock"* ]] || { echo "$output"; chmod 755 "$SD"; return 1; }
+  : > "$ENGINE_ARGS_FILE"
+  run _launch "$p"
+  chmod 755 "$SD"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  launched
+  has_arg "$SD/own.sock:$SD/own.sock:ro"
+  has_arg "AIRLOCK_EGRESS_PROXY=$SD/own.sock"
+  has_arg --network=none
+}
+
+@test "a proxy socket owned by you in a directory you can write is refused, at set and at launch" {
+  p="$(mkproj pownw)"
+  mksock "$SD/own.sock"; owns "$(id -u)" "$SD/own.sock"
+  run _launch "$p" egress proxy "$SD/own.sock"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"in a directory you can write"* ]] || { echo "$output"; return 1; }
+  [ -z "$(mode_file "$p")" ]
+  : > "$ENGINE_ARGS_FILE"
+  TEST_EGRESS_MODE=proxy TEST_EGRESS_PROXY="$SD/own.sock" run _launch "$p"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"in a directory you can write"* ]] || { echo "$output"; return 1; }
+  refute launched
+}
+
+@test "a proxy socket owned by you still needs root's directories all the way up" {
+  [ "$(id -u)" != 0 ] || skip "root can write any directory"
+  p="$(mkproj powndir)"
+  mksock "$SD/own.sock"; owns "$(id -u)" "$SD/own.sock"
+  owns "$(id -u)" "$(dirname "$SD")"
+  chmod 555 "$SD"
+  run _launch "$p" egress proxy "$SD/own.sock"
+  chmod 755 "$SD"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"must be owned by root"* ]] || { echo "$output"; return 1; }
+}
+
+@test "the owner exception is the proxy's alone: root's socket and socket add stay refused" {
+  [ "$(id -u)" != 0 ] || skip "root can write any directory"
+  p="$(mkproj pownonly)"
+  mksock "$SD/own.sock"; owns "$(id -u)" "$SD/own.sock"
+  mksock "$SD/root.sock"; owns 0 "$SD/root.sock"
+  mksock "$SD/human.sock"; owns 1500 "$SD/human.sock"
+  chmod 555 "$SD"
+  run _launch "$p" egress proxy "$SD/root.sock"
+  r1=$status o1=$output
+  run _launch "$p" egress proxy "$SD/human.sock"
+  r2=$status o2=$output
+  run _launch "$p" socket add "$SD/own.sock"
+  chmod 755 "$SD"
+  [ "$r1" -ne 0 ]; [[ "$o1" == *"owned by root"* ]] || { echo "$o1"; return 1; }
+  [ "$r2" -ne 0 ]; [[ "$o2" == *"not a system service account"* ]] || { echo "$o2"; return 1; }
+  [ "$status" -ne 0 ]; [[ "$output" == *"owned by you; only a socket owned by a dedicated service account"* ]] || { echo "$output"; return 1; }
+}
+
+@test "a socket of yours granted before the rule is not mounted as a granted socket" {
+  [ "$(id -u)" != 0 ] || skip "root can write any directory"
+  p="$(mkproj pownstore)"
+  _launch "$p" egress proxy "$S"
+  mksock "$SD/own.sock"; owns "$(id -u)" "$SD/own.sock"
+  printf '%s\n' "$SD/own.sock" > "$(state_dir "$p")/sockets"
+  chmod 555 "$SD"
+  : > "$ENGINE_ARGS_FILE"
+  run _launch "$p"
+  chmod 755 "$SD"
+  [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+  [[ "$output" == *"NOT mounting socket $SD/own.sock"* ]] || { echo "$output"; return 1; }
+  refute has_arg "$SD/own.sock:$SD/own.sock:ro"
+}
+
 @test "fails closed: an image without the proxy entrypoint is refused" {
   p="$(mkproj pi)"
   _launch "$p" egress proxy "$S"

@@ -27,7 +27,8 @@ A project that sets another posture is named at each launch, so a box running ou
 proxy is never silent.
 
 The socket must pass the same [socket rule](configuration.md#the-socket-rule) as `airlock
-socket add`. The box connects as you (under Docker, as uid 1000), so grant that uid on the
+socket add`, with one addition: the proxy's socket may be owned by you when it sits in a
+directory only root writes (a proxy that hands its client the socket). The box connects as you (under Docker, as uid 1000), so grant that uid on the
 socket.
 
 [airlock-envoy](https://github.com/appletalk/airlock-envoy) is one such proxy: Envoy behind

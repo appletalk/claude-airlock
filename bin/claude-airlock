@@ -1224,10 +1224,18 @@ fi
 # also mean nothing running as you, the box included, can swap the socket. A deny list of
 # well-known sockets stays as a second layer, and the socket's identity is re-checked
 # immediately before the engine starts.
+#
+# The egress proxy's socket alone (a second argument, `proxy`) may also be owned by you: a
+# proxy can hand its client the socket (systemd SocketUser=) where the runtime reads only
+# owner, group and mode, not ACLs (gVisor). The directories then carry the proof: they are
+# root's and you cannot write the socket's own, so only root put it there, and nothing
+# running as you made it or can swap it. Your own sockets live in directories you own (the
+# runtime dir, your home, /tmp/<yours>), which this still refuses. `socket add` never takes
+# one: a granted socket bypasses the proxy, so it keeps the stricter rule.
 
 # Canonical path on stdout if SOCKET may be mounted; otherwise the reason on stderr and 1.
 _airlock_socket_check() {
-  local want="$1" c me owner uid_min home rt d dir
+  local want="$1" kind="${2:-}" c me owner uid_min home rt d dir
   case "$want" in /*) ;; *) echo "'$want' must be an absolute path" >&2; return 1 ;; esac
   case "$want" in
     *:*|*,*|*[[:cntrl:]]*) echo "'$want' contains ':', ',' or a control character" >&2; return 1 ;;
@@ -1242,17 +1250,27 @@ _airlock_socket_check() {
   fi
   [ -S "$c" ] || { echo "'$c' is not a Unix socket" >&2; return 1; }
   me="$(id -u)"; owner="$(stat -c %u "$c")"
-  if [ "$owner" = 0 ] || [ "$owner" = "$me" ]; then
-    echo "'$c' is owned by $([ "$owner" = 0 ] && echo root || echo you); only a socket owned by a dedicated service account can be granted (no override)" >&2
-    return 1
-  fi
-  # A dedicated service account is a system account: not nobody (shared by unrelated
-  # daemons) and not a human login (UID_MIN and up).
-  uid_min="$(awk '$1 == "UID_MIN" { print $2 }' /etc/login.defs 2>/dev/null)"
-  case "$uid_min" in ''|*[!0-9]*) uid_min=1000 ;; esac
-  if [ "$owner" = 65534 ] || [ "$owner" -ge "$uid_min" ]; then
-    echo "'$c' is owned by uid $owner, which is nobody or a login account, not a system service account (no override)" >&2
-    return 1
+  if [ "$kind" = proxy ] && [ "$owner" = "$me" ] && [ "$me" != 0 ]; then
+    # The proxy's socket, handed to you by the proxy. Only root may have put it here: its
+    # directory must be one you cannot write (asked of the kernel, so an ACL counts); that
+    # it and every directory above are root's is checked below, as for any socket.
+    if [ -w "$(dirname "$c")" ]; then
+      echo "'$c' is owned by you in a directory you can write; a proxy socket of yours must be in a directory only root writes (no override)" >&2
+      return 1
+    fi
+  else
+    if [ "$owner" = 0 ] || [ "$owner" = "$me" ]; then
+      echo "'$c' is owned by $([ "$owner" = 0 ] && echo root || echo you); only a socket owned by a dedicated service account can be granted (no override)" >&2
+      return 1
+    fi
+    # A dedicated service account is a system account: not nobody (shared by unrelated
+    # daemons) and not a human login (UID_MIN and up).
+    uid_min="$(awk '$1 == "UID_MIN" { print $2 }' /etc/login.defs 2>/dev/null)"
+    case "$uid_min" in ''|*[!0-9]*) uid_min=1000 ;; esac
+    if [ "$owner" = 65534 ] || [ "$owner" -ge "$uid_min" ]; then
+      echo "'$c' is owned by uid $owner, which is nobody or a login account, not a system service account (no override)" >&2
+      return 1
+    fi
   fi
   # Ownership is only as honest as the filesystem reporting it; a FUSE mount can claim any
   # owner. Accept the local filesystems a service socket actually lives on.
@@ -1380,7 +1398,7 @@ if [ "${1:-}" = "egress" ]; then
         _egsock_ok=""
         if [ -z "$_egp" ]; then
           echo "  proxy socket: <none> (set AIRLOCK_EGRESS_PROXY or run 'airlock egress proxy SOCKET'; launches are refused)"
-        elif _egwhy="$(_airlock_socket_check "$_egp" 2>&1)"; then
+        elif _egwhy="$(_airlock_socket_check "$_egp" proxy 2>&1)"; then
           echo "  proxy socket: $_egp"
           _egsock_ok=1
         else
@@ -1427,7 +1445,7 @@ if [ "${1:-}" = "egress" ]; then
       _egp="${3:-$AIRLOCK_EGRESS_PROXY}"
       [ -n "$_egp" ] || { echo "usage: airlock egress proxy SOCKET   (or set AIRLOCK_EGRESS_PROXY in $CONFIG_FILE)" >&2; exit 1; }
       case "$_egp" in *[[:space:]]*) echo "airlock: '$_egp' contains whitespace" >&2; exit 1 ;; esac
-      _egc="$(_airlock_socket_check "$_egp" 2>&1)" || { echo "airlock: $_egc" >&2; exit 1; }
+      _egc="$(_airlock_socket_check "$_egp" proxy 2>&1)" || { echo "airlock: $_egc" >&2; exit 1; }
       printf 'proxy %s\n' "$_egc" > "$_egdir/egress-mode"
       echo "airlock: egress for $_egname -> proxy via $_egc"
       echo "  The box gets no network (loopback only). Everything goes through that socket, and"
@@ -2212,7 +2230,7 @@ if _egress_is_proxy "$EGRESS_MODE"; then
   case "$EGRESS_PROXY" in
     *[[:space:]]*) echo "claude-airlock: egress proxy '$EGRESS_PROXY' contains whitespace; not launching." >&2; exit 1 ;;
   esac
-  if ! _egc="$(_airlock_socket_check "$EGRESS_PROXY" 2>&1)"; then
+  if ! _egc="$(_airlock_socket_check "$EGRESS_PROXY" proxy 2>&1)"; then
     echo "claude-airlock: egress proxy: $_egc" >&2
     echo "  Not launching: in proxy mode the box has no other way out. Start the proxy, or pick" >&2
     echo "  another posture on the host: airlock egress minimal" >&2
@@ -3026,6 +3044,7 @@ fi
 # Host-added sockets (`airlock socket add`), re-checked here like mounts: a socket since
 # replaced by a symlink, a regular file, or moved under a writable directory is skipped.
 _ksock_pins=()
+_kproxy_pin=""
 if [ -s "$STATE_DIR/sockets" ]; then
   while IFS= read -r _k || [ -n "$_k" ]; do
     [ -n "$_k" ] || continue
@@ -3038,7 +3057,7 @@ fi
 # The proxy socket, checked and pinned the same way, but refusal stops the launch. The
 # entrypoint bridges it to 127.0.0.1:3128 and points the proxy variables there.
 if [ -n "$EGRESS_PROXY" ]; then
-  if ! _kc="$(_airlock_socket_check "$EGRESS_PROXY" 2>&1)"; then
+  if ! _kc="$(_airlock_socket_check "$EGRESS_PROXY" proxy 2>&1)"; then
     echo "claude-airlock: egress proxy: $_kc; not launching" >&2
     exit 1
   fi
@@ -3047,6 +3066,7 @@ if [ -n "$EGRESS_PROXY" ]; then
   if [ "$_kdup" = 0 ]; then
     args+=( -v "$_kc:$_kc:ro" )
     _ksock_pins+=( "$(stat -c %d:%i:%.9Z:%u:%f "$_kc") $_kc" )
+    _kproxy_pin="$_kc"   # re-checked below under the proxy socket's rule
   fi
   args+=( -e "AIRLOCK_EGRESS_PROXY=$_kc" )
   # Plain-HTTP hosts behind it: their git remotes and gh are pointed at http:// below.
@@ -3766,7 +3786,8 @@ fi
 # only matters against something already running as you on the host.
 for _kp in "${_ksock_pins[@]}"; do
   _kpath="${_kp#* }"
-  if ! _kwhy="$(_airlock_socket_check "$_kpath" 2>&1)" \
+  _kkind=""; [ "$_kpath" != "${_kproxy_pin:-}" ] || _kkind=proxy
+  if ! _kwhy="$(_airlock_socket_check "$_kpath" "$_kkind" 2>&1)" \
       || [ "$(stat -c %d:%i:%.9Z:%u:%f "$_kpath" 2>/dev/null)" != "${_kp%% *}" ]; then
     echo "claude-airlock: socket $_kpath changed after it was checked (${_kwhy:-different inode, change time, owner or mode}); not launching" >&2
     exit 1

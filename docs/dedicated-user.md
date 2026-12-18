@@ -32,7 +32,8 @@ you. This page is what the launcher itself supports.
   `/run/airlock-envoy/<user>/`, which no other account may enter, and a credential belongs
   to one user's listeners only. Point the account's config at its own socket
   (`AIRLOCK_EGRESS_PROXY=/run/airlock-envoy/<user>/<listener>.sock`). The socket check
-  accepts that path (root-owned directories, a service account's socket).
+  accepts that path (root-owned directories; the socket a service account's, or the
+  account's own).
 - **Pastes go through a drop box.** The account has no clipboard of yours. Set
   `AIRLOCK_PASTE_DIR` to a directory you write and it only reads (see
   [scratch-and-pastes.md](scratch-and-pastes.md#a-drop-box-instead-airlock_paste_dir)).

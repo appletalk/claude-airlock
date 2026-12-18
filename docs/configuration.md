@@ -334,6 +334,14 @@ Checked with **no override** at `add` and again at every launch:
 - The path has no `:`, `,` or control characters, and is not on a deny list of well-known
   sockets (a second layer).
 
+**The egress proxy's socket alone may also be owned by you**, when its directory is one you
+cannot write (and, as above, it and every directory above are root's). A proxy can hand its
+client the socket this way (`SocketUser=` on a systemd `.socket` unit) for a runtime that reads
+only owner, group and mode and ignores ACLs (gVisor). Only root can have put a socket there, so
+nothing running as you made it or can swap it. Sockets of your own live in directories you own
+and stay refused. `airlock socket add` never takes a socket you own: a granted socket bypasses
+the proxy.
+
 So put the socket in a root-owned directory (a systemd `.socket` unit does this), not in a
 `RuntimeDirectory=` owned by the service user. Services run with systemd `DynamicUser=` get
 uids above `UID_MIN`, so their sockets cannot be granted; give such a service a static
