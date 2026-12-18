@@ -158,6 +158,7 @@ nothing_installed() { [ ! -e "$R/usr/local/bin/runsc" ] && [ ! -e "$S" ]; }
     ! grep -q 'fd 9 inherited\|GNUPGHOME is\|may start an agent' "$CALLS" || { cat "$CALLS"; return 1; }
     grep -q -- "--proto =https --proto-redir =https" "$CALLS"
     ! grep '^curl' "$CALLS" | grep -qv -- '--max-filesize' || { cat "$CALLS"; return 1; }
+    ! grep '^curl' "$CALLS" | grep -qv -- '--connect-timeout 15' || { cat "$CALLS"; return 1; }
     ! fetched 'gvisor.tar.zstd' || return 1
     [ -z "$(find "$R/var/lib/claude-airlock" -maxdepth 1 -name 'tmp.*')" ]
 }

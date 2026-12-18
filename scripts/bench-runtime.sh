@@ -23,7 +23,7 @@
 #
 # The proxy socket: AIRLOCK_EGRESS_PROXY, else the AIRLOCK_EGRESS_PROXY line of this user's
 # claude-airlock config. One request goes through it (a CONNECT to api.anthropic.com, which any
-# listener allows), so it shows in the proxy's log.
+# listener allows; the check passes on the proxy's 200), so it shows in the proxy's log.
 set -uo pipefail
 export LC_ALL=C
 
@@ -206,9 +206,11 @@ claudev() { local i; for i in $(seq 10); do claude --version >/dev/null || retur
 files() { rm -rf "$W/x" && mkdir "$W/x" && tar -C "$W/src" -cf - . | tar -C "$W/x" -xf - && find "$W/x" -type f -exec stat {} + >/dev/null; }
 pyc() { rm -rf "$W/py" && cp -r "$(python3 -c 'import sysconfig; print(sysconfig.get_paths()["stdlib"])')" "$W/py" && python3 -m compileall -q "$W/py"; }
 
-# Function first: the proxy bridge and one request through it (any HTTP status is a pass).
-code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 20 https://api.anthropic.com/ 2>>"$W/inner.err")
-printf 'check-proxy\t1\t%s\t%s\n' "$code" "$([ "${code:-000}" != 000 ] && echo ok || echo fail)"
+# Function first: the proxy bridge and one request through it. The proxy's answer to the
+# CONNECT is what counts (200): a proxy that intercepts Anthropic presents its own CA, which
+# only Claude Code in a box trusts, so curl's TLS check fails there by design.
+code=$(curl -sS -o /dev/null -w '%{http_connect}' --max-time 20 https://api.anthropic.com/ 2>>"$W/inner.err")
+printf 'check-proxy\t1\t%s\t%s\n' "$code" "$([ "${code:-000}" = 200 ] && echo ok || echo fail)"
 
 for r in $(seq "$REPS"); do
   t exec-burst-2000 "$r" burst

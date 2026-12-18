@@ -181,7 +181,8 @@ trap 'rm -rf "$tmp"; find "$DEST" -name "*.update-runsc.$$" -delete 2>/dev/null 
 # Small files are capped at 1 MiB, the package and the tarball at 512 MiB: a download is
 # written in full before anything checks it (curl before 8.4 applies the cap only when the
 # server announces the size).
-get() { curl 9>&- -q -fsSL --proto '=https' --proto-redir '=https' --retry 3 --max-filesize "${3:-1048576}" -o "$tmp/$2" "$1"; }
+# A connect timeout: with egress dropped silently, each try would otherwise wait out TCP.
+get() { curl 9>&- -q -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 15 --retry 3 --max-filesize "${3:-1048576}" -o "$tmp/$2" "$1"; }
 fetch() { get "$URL/$1" "$1" "${2:-}" || die "could not fetch $1 from $URL"; }
 BIG=536870912
 # wellformed <release>: release-<date>.<n>, the date not after today (a name only the

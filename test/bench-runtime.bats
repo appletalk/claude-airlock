@@ -58,13 +58,13 @@ setup() {
 results() { printf 'variant\tworkload\trun\tvalue\tstatus\n'; printf '%b' "$1"; }
 
 @test "summary: medians per variant and the ratio to crun; pgbench by its rate; checks pass/fail" {
-    results 'crun\tgit-gc\t1\t1.0\tok\ncrun\tgit-gc\t2\t3.0\tok\ncrun\tgit-gc\t3\t2.0\tok\nrunsc-systrap\tgit-gc\t1\t4.0\tok\nrunsc-systrap\tgit-gc\t2\t5.0\tok\nrunsc-systrap\tgit-gc\t3\t3.0\tok\ncrun\tpgbench-tps\t1\t1000\tok\nrunsc-systrap\tpgbench-tps\t1\t500\tok\ncrun\tcheck-proxy\t1\t404\tok\nrunsc-systrap\tcheck-proxy\t1\t000\tfail\n' > "$T/r.tsv"
+    results 'crun\tgit-gc\t1\t1.0\tok\ncrun\tgit-gc\t2\t3.0\tok\ncrun\tgit-gc\t3\t2.0\tok\nrunsc-systrap\tgit-gc\t1\t4.0\tok\nrunsc-systrap\tgit-gc\t2\t5.0\tok\nrunsc-systrap\tgit-gc\t3\t3.0\tok\ncrun\tpgbench-tps\t1\t1000\tok\nrunsc-systrap\tpgbench-tps\t1\t500\tok\ncrun\tcheck-proxy\t1\t200\tok\nrunsc-systrap\tcheck-proxy\t1\t000\tfail\n' > "$T/r.tsv"
     run "$B" --summarize "$T/r.tsv"
     [ "$status" -eq 0 ]
     grep -qx $'workload\tcrun\trunsc-systrap' <<< "$output"
     grep -qx $'git-gc\t2\t4 (2.00x)' <<< "$output"
     grep -qx $'pgbench-tps\t1000\t500 (2.00x)' <<< "$output"
-    grep -qx $'check-proxy\tok (404)\tFAIL (000)' <<< "$output"
+    grep -qx $'check-proxy\tok (200)\tFAIL (000)' <<< "$output"
 }
 
 @test "summary: a failed pgbench (rate 0) is FAIL with no ratio, and the rows after it still print" {

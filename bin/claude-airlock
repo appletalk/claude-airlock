@@ -2238,8 +2238,9 @@ if _egress_is_proxy "$EGRESS_MODE"; then
   esac
   if ! _egc="$(_airlock_socket_check "$EGRESS_PROXY" proxy 2>&1)"; then
     echo "claude-airlock: egress proxy: $_egc" >&2
-    echo "  Not launching: in proxy mode the box has no other way out. Start the proxy, or pick" >&2
-    echo "  another posture on the host: airlock egress minimal" >&2
+    echo "  Not launching: in proxy mode the box has no other way out. Fix what the line above names" >&2
+    echo "  (a proxy that isn't running leaves no socket; restarting its socket unit resets a mode" >&2
+    echo "  opened to others), or pick another posture on the host: airlock egress minimal" >&2
     exit 1
   fi
   EGRESS_PROXY="$_egc"

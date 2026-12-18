@@ -42,8 +42,9 @@ as() {  # as <user> <command...>: that user with its own groups, umask 022
     local u=$1; shift
     setpriv --reuid="$u" --regid="$(id -g "$u")" --init-groups -- /bin/sh -c 'umask 022; exec "$@"' sh "$@"
 }
-# probe <user> read|write|create|list|unlink|chmod|stat|connect <path> | rename <from> <to>:
-# prints ok, denied (EACCES, EPERM), rofs (EROFS), missing (ENOENT) or error:<reason>
+# probe <user> read|write|create|list|unlink|chmod|chmodsame|stat|connect <path> | rename|link <from> <to>:
+# prints ok, denied (EACCES, EPERM), rofs (EROFS), missing (ENOENT), xdev (EXDEV) or error:<reason>
+# (chmodsame sets the mode a file already has: it asks whether a chmod is allowed, changing nothing)
 PROBE='
 import errno, os, sys
 op, p = sys.argv[1], sys.argv[2]
@@ -54,6 +55,9 @@ try:
     elif op == "list": os.listdir(p)
     elif op == "unlink": os.unlink(p)
     elif op == "chmod": os.chmod(p, 0o777)
+    elif op == "chmodsame":
+        import stat; os.chmod(p, stat.S_IMODE(os.lstat(p).st_mode))
+    elif op == "link": os.link(p, sys.argv[3])
     elif op == "rename": os.rename(p, sys.argv[3])
     elif op == "stat": os.stat(p)
     elif op == "connect":
@@ -73,7 +77,8 @@ try:
 except OSError as e:
     print("denied" if e.errno in (errno.EACCES, errno.EPERM) else "rofs" if e.errno == errno.EROFS else
           "refused" if e.errno == errno.EAFNOSUPPORT else "nosys" if e.errno == errno.ENOSYS else
-          "missing" if e.errno == errno.ENOENT else "error:" + errno.errorcode.get(e.errno, str(e.errno)))
+          "missing" if e.errno == errno.ENOENT else "xdev" if e.errno == errno.EXDEV else
+          "error:" + errno.errorcode.get(e.errno, str(e.errno)))
 '
 probe() { as "$1" python3 -I -c "$PROBE" "$2" "$3" "${4:-}" 2>&1 | tail -1; }
 check() {  # check ok|denied|missing <what> <user> <op> <path> [<to>]
@@ -242,10 +247,10 @@ if grep -qsiE 'microsoft|wsl' /proc/sys/kernel/osrelease; then
     done
 fi
 mgr() { systemd-run --user -M "$1@" --wait --pipe --quiet --collect --expand-environment=no -- python3 -I -c "$PROBE" "$2" "$3" "${4:-}" 2>&1 | tail -1; }
-mcheck() {  # mcheck <want...> <what> <user> <op> <path>: the result must be one of the wants
+mcheck() {  # mcheck <want...> <what> <user> <op> <path> [<to>]: the result must be one of the wants
     local wants=() got
-    while [[ "$1" =~ ^(ok|denied|missing|rofs|refused|nosys)$ ]]; do wants+=("$1"); shift; done
-    got="$(mgr "$2" "$3" "$4")"
+    while [[ "$1" =~ ^(ok|denied|missing|rofs|refused|nosys|xdev)$ ]]; do wants+=("$1"); shift; done
+    got="$(mgr "$2" "$3" "$4" "${5:-}")"
     if [[ " ${wants[*]} " == *" $got "* ]]; then pass "$1"; else fail "$1 (expected ${wants[*]}, got ${got:-nothing})"; fi
 }
 declare -A img=([$A]=claude-airlock:dev [$W]=claude-airlock:base [$G]=claude-airlock:base)
@@ -278,7 +283,12 @@ for spec in $users; do
     # ...but its airlock-envoy sockets are there (its only way out)
     for sk in /run/airlock-envoy/"$u"/*.sock; do
         [ -S "$sk" ] && mcheck ok "user@$n: reaches its Envoy socket ${sk##*/}" "$u" connect "$sk"
+        # ...read-only and a mount of its own here: a socket it owns (airlock-envoy's socket-owner
+        # client) can't have its mode opened, nor be linked into a directory it can write
+        [ -S "$sk" ] && mcheck rofs "user@$n: can't chmod its Envoy socket ${sk##*/}" "$u" chmodsame "$sk"
+        [ -S "$sk" ] && mcheck xdev rofs "user@$n: can't link its Envoy socket ${sk##*/} into its runtime dir" "$u" link "$sk" "/run/user/$n/$TAG-door"
     done
+    rm -f "/run/user/$n/$TAG-door"
     for other in $users; do
         o=${other%:*} on=${other#*:}
         [ "$o" = "$u" ] && continue
