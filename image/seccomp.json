@@ -290,7 +290,6 @@
         "openat",
         "openat2",
         "pause",
-        "pidfd_getfd",
         "pidfd_open",
         "pidfd_send_signal",
         "pipe",
@@ -308,11 +307,8 @@
         "preadv2",
         "prlimit64",
         "process_mrelease",
-        "process_vm_readv",
-        "process_vm_writev",
         "pselect6",
         "pselect6_time64",
-        "ptrace",
         "pwrite64",
         "pwritev",
         "pwritev2",
@@ -1455,6 +1451,18 @@
       "errnoRet": 1,
       "args": [],
       "comment": "airlock: no new or foreign namespaces from inside the box"
+    },
+    {
+      "names": [
+        "pidfd_getfd",
+        "process_vm_readv",
+        "process_vm_writev",
+        "ptrace"
+      ],
+      "action": "SCMP_ACT_ERRNO",
+      "errnoRet": 38,
+      "args": [],
+      "comment": "airlock: no tracing or reading another process (ptrace, its memory, its file descriptors), whatever the host's kernel.yama.ptrace_scope: ENOSYS, as if not built"
     }
   ]
 }

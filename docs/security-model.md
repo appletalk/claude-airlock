@@ -172,6 +172,11 @@ Nothing the box runs needs a new namespace (checked):
 The profile also closes kernel interfaces nothing in the box uses:
 
 - Keyrings (`keyctl`, `add_key`, `request_key`) and `memfd_secret` answer ENOSYS.
+- `ptrace`, `process_vm_readv`, `process_vm_writev` and `pidfd_getfd` answer ENOSYS: nothing in
+  the box traces another process or reads its memory or file descriptors, whatever the host's
+  `kernel.yama.ptrace_scope` says. A host may need it at 1 (gVisor's directfs off under
+  rootless podman, [gvisor.md](gvisor.md)); boxes keep what 2 gives them. `strace` and `gdb`
+  don't work in a box.
 - `socket` accepts only unix, inet, inet6 and netlink, each matched by exact value (so a
   family with high bits set does not slip past). `socketpair` accepts only unix. `AF_ALG`
   (the kernel crypto API), `AF_VSOCK`, `AF_PACKET` and the rest answer ENOSYS.
@@ -436,8 +441,8 @@ kernel.io_uring_disabled = 2
 
 Apply with `sudo sysctl --system`, then run `airlock doctor` again. Trade-offs:
 
-- `ptrace_scope = 2` also stops `strace -p` / `gdb -p` without sudo, on the host and in
-  every box.
+- `ptrace_scope = 2` also stops `strace -p` / `gdb -p` without sudo on the host. In a box
+  the seccomp profile refuses ptrace whatever the host sets.
 - `io_uring_disabled = 2` is belt and braces: the box's seccomp profile already refuses
   `io_uring_setup`, and this extends that to every process on the host. It breaks the few
   host programs that need io_uring. `1` limits io_uring to the `kernel.io_uring_group`

@@ -51,6 +51,12 @@ refused("keyctl", 250, 0, -3, 0)
 refused("add_key", 248, 0, 0, 0, 0, 0)
 refused("request_key", 249, 0, 0, 0, 0)
 refused("memfd_secret", 447, 0)
+# ENOSYS is the profile's; a host at ptrace_scope 2 would answer EPERM itself, so this checks the
+# profile on any host.
+refused("ptrace(PTRACE_TRACEME)", 101, 0, 0, 0, 0)
+refused("process_vm_readv", 310, os.getppid(), 0, 0, 0, 0, 0)
+refused("process_vm_writev", 311, os.getppid(), 0, 0, 0, 0, 0)
+refused("pidfd_getfd", 438, 0, 0, 0)
 refused("unshare(CLONE_NEWUSER)", 272, 0x10000000, want=errno.EPERM)
 refused("socket(AF_ALG)", 41, AF_ALG, SEQPACKET, 0)
 refused("socket(AF_ALG | 1<<32)", 41, AF_ALG | (1 << 32), SEQPACKET, 0)

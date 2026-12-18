@@ -51,6 +51,18 @@ setup() { setup_airlock_env; }
   done
 }
 
+# A host may lower kernel.yama.ptrace_scope (gVisor's directfs off needs 1 under rootless podman);
+# a box keeps today's answer whatever the host sets: no tracing or reading another process.
+@test "the seccomp profile: no ptrace, no other process's memory or file descriptors, whatever the host's ptrace_scope" {
+  prof="$BATS_TEST_DIRNAME/../image/seccomp.json"
+  for s in ptrace process_vm_readv process_vm_writev pidfd_getfd; do
+    [ "$(jq --arg s "$s" '[.syscalls[] | select(.action != "SCMP_ACT_ERRNO") | .names[] | select(. == $s)] | length' "$prof")" = 0 ] \
+      || { echo "$s allowed by some rule"; false; }
+    [ "$(jq --arg s "$s" '[.syscalls[] | select(.action == "SCMP_ACT_ERRNO" and .errnoRet == 38 and (.args // [] | length) == 0) | .names[] | select(. == $s)] | length' "$prof")" = 1 ] \
+      || { echo "$s: no unconditional ENOSYS rule"; false; }
+  done
+}
+
 @test "the seccomp profile: keyrings and memfd_secret out, socket families by exact value, no 32-bit syscalls" {
   prof="$BATS_TEST_DIRNAME/../image/seccomp.json"
   # Not in the unconditional allow list (the default answers ENOSYS); socket and socketpair

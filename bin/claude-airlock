@@ -2783,7 +2783,8 @@ args=(
   # exploits (netfilter, overlayfs, keyrings). image/seccomp.json is podman's default
   # with unshare/setns refused, clone allowed only without namespace flags, and clone3
   # answered ENOSYS so libc falls back to the filtered clone (the clone3 argument block
-  # cannot be inspected); keyrings, memfd_secret, socket families other than unix, inet,
+  # cannot be inspected); keyrings, memfd_secret, ptrace and the calls that reach another
+  # process's memory or file descriptors, socket families other than unix, inet,
   # inet6 and netlink, and on x86_64 every i386/x32 syscall are refused too (unused kernel
   # surface; README). Nothing the box runs needs a namespace: Claude Code's own Bash
   # sandbox (bubblewrap) is opt-in, not installed in the image, and documented to fall
