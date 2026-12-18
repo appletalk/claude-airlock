@@ -36,6 +36,13 @@ release is taken through that chain, without apt (needs `gpg`, and `dpkg-deb` or
    is used and none of its scripts run.
 4. The unpacked runsc must report the release the signed index named.
 
+Two suites are read: `release` names the latest release, and the suite of that release's date
+(`dists/<date>`) follows the date's point releases (`<date>.1` and up, where fixes land between
+the weekly releases). When the date suite names a newer build of the same date, that one is
+taken; it has to verify exactly like the first. A date suite that is not there is not an error
+(upstream promises no apt path to a particular point release), so a server can hold a point
+release back by withholding it: the unverified note below is the only sign of that.
+
 An index older than the last one seen, or a release older than the recorded one (whether or
 not the installed files still match the record), stops the run:
 the repository's index carries no expiry, so a replayed one would otherwise bring back a release
@@ -43,9 +50,8 @@ with known holes. Before trusting a change to the pinned fingerprint, compare it
 `gpg --show-keys` on the key from a second source.
 
 **Unsigned, on request.** `--unsigned` takes the tarball from the release bucket and checks it
-against the bucket's sha512: that shows the download is intact, not who published it. It is the
-only way to a point release (`<date>.1` and up, where fixes land between the weekly releases),
-which the apt repository does not carry. A run notes when the bucket's latest tarball is not the
+against the bucket's sha512: that shows the download is intact, not who published it. It is for
+a build the signed repository does not have. A run notes when the bucket's latest tarball is not the
 signed release's. That note is the bucket's word, unsigned like the tarball: look at upstream's
 release list before acting on it; it never makes `--check` report something waiting. A copy taken
 this way stays until a newer signed release replaces it, as long as its name reads as a release

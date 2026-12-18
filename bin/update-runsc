@@ -8,8 +8,8 @@
 #   sudo update-runsc --first    install when nothing is installed, else only --check (what
 #                                install-agents runs: it never replaces a runtime on its own)
 #   sudo update-runsc --force    go ahead even while gVisor boxes are running
-#   sudo update-runsc --unsigned take the bucket's latest tarball on its checksum alone (a
-#                                point release, which upstream does not sign; see below)
+#   sudo update-runsc --unsigned take the bucket's latest tarball on its checksum alone (for
+#                                a build the signed repository does not have; see below)
 #
 # It tracks the latest release. Most distributions don't package gVisor, so it comes from
 # upstream. Every change is logged to $LOG.
@@ -27,9 +27,10 @@
 # Unsigned, on request (--unsigned): the tarball from the release bucket, never the loose
 # binaries (upstream stopped publishing those while the tarball kept moving; fetching them
 # installs a stale build, checksum-verified and exit 0). Its checksum comes from the same
-# bucket: it proves the download is intact, not who published it. It is the only way to a
-# point release (<date>.1 and up, where security fixes have landed), which the apt repository
-# does not carry. A run says when the bucket's latest tarball is not the signed release's; that
+# bucket: it proves the download is intact, not who published it. It is for a build
+# the signed repository does not have: point releases (<date>.1 and up, where security fixes
+# have landed) normally come signed through the date suite, but upstream promises no apt
+# path to a particular one. A run says when the bucket's latest tarball is not the signed release's; that
 # is the bucket's word, unsigned like the tarball, so look at upstream's release list before
 # acting on it. A copy taken this way is replaced by the next signed release.
 #
@@ -50,7 +51,6 @@ ROOT="${AIRLOCK_RUNSC_ROOT:-}"   # test hook: file paths go under it (commands a
 ARCH="$(uname -m)"
 BASE="https://storage.googleapis.com/gvisor/releases"
 URL="$BASE/release/latest/${ARCH}"
-SUITE="$BASE/dists/release"
 # The key that signs the apt repository ("The gVisor Authors", RSA 4096, made 2019-07-10).
 # Compare with `gpg --show-keys` on the key from a second source before trusting a change here.
 FPR=6F1DF85E3A71C24918E727D56FC6D554E32BD943
@@ -185,64 +185,96 @@ wellformed() { [[ "$1" =~ ^release-([0-9]{8})\.[0-9]{1,4}$ ]] && [ "${BASH_REMAT
 # older <a> <b>: release a sorts before release b (release-<date>.<n>, by version order).
 older() { [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | head -n 1)" = "$1" ]; }
 
-# The signed index: sets s_ver (the release it names, as <date>.<n>), s_file, s_sha, s_size (the
-# package) and s_date (when the index was signed, in seconds). Stops unless every step holds.
-signed_index() {
-    local keyfile="$KEY" fresh=0 fprs rc=0 want got d
+# The signed index. Sets s_ver (the release, as <date>.<n>), s_file, s_sha, s_size (the
+# package) and s_date (when the release suite's index was signed, in seconds). Stops unless
+# every step holds.
+#
+# Two suites are read. `release` names the latest release. The suite of that release's date
+# (dists/<date>) follows the date's point releases (<date>.1 and up), which is where fixes
+# land between the weekly releases: when it names a newer build of the same date, that one
+# is taken. A date suite that isn't there is not an error (the release suite's build is
+# taken); one that is there has to verify like the first.
+signed_key() {     # the pinned key, alone, in a keyring of its own
+    local fprs
+    keyfile="$KEY" fresh=0
     [ -n "$DEB_ARCH" ] || die "no signed release for $ARCH (amd64 and arm64 only); --unsigned takes the tarball on its checksum alone"
     command -v gpg >/dev/null || die "gpg is missing (gnupg): the release is verified by its signature; --unsigned takes the tarball on its checksum alone"
     if [ ! -f "$keyfile" ] || [ -L "$keyfile" ]; then
         get "$KEY_URL" key.asc || die "could not fetch the signing key from $KEY_URL"
         keyfile="$tmp/key.asc" fresh=1
     fi
+    # A home made here, not by gpg (one gpg makes for itself may turn on its keybox daemon).
+    # --no-autostart: no agent or other daemon is started for this (a key file with a secret
+    # key in it would otherwise leave an agent of root's behind).
     export GNUPGHOME="$tmp/gnupg"
     mkdir -m 0700 "$GNUPGHOME"
-    # --no-autostart: no agent or dirmngr is started for this (a key file with a secret key in
-    # it would otherwise leave an agent of root's behind).
     gpg 9>&- --batch --quiet --no-autostart --import "$keyfile" 2>/dev/null || die "could not read the signing key ($keyfile)"
     # every primary key in it: the pinned one and no other
     fprs="$(gpg 9>&- --batch --no-autostart --with-colons --fingerprint 2>/dev/null | awk -F: '$1 == "pub" || $1 == "sec" { p = 1 } $1 == "sub" || $1 == "ssb" { p = 0 } $1 == "fpr" && p { print $10; p = 0 }')"
     [ "$fprs" = "$FPR" ] || die "the signing key ($([ "$fresh" = 1 ] && echo "$KEY_URL" || echo "$KEY")) is not $FPR alone; nothing installed"
-    get "$SUITE/InRelease" InRelease || die "could not fetch InRelease from $SUITE"
+}
+# signed_suite <suite> [optional]: that suite's index, verified; sets the s_ values. With
+# `optional`, a suite whose InRelease can't be fetched returns 1 instead of stopping.
+signed_suite() {
+    local suite="$1" url="$BASE/dists/$1" rc=0 want got d
+    if ! get "$url/InRelease" "$suite.InRelease"; then
+        [ "${2:-}" != optional ] || return 1
+        die "could not fetch InRelease from $url"
+    fi
     # One pass: gpg checks the signature and writes out the text it covers, so what is read
     # below is what was verified. Its status lines: exactly one signature, good, and
     # VALIDSIG <signing key> ... <primary key> with the pinned key as the primary; no revoked,
     # expired or bad signature, and no error, beside it.
-    gpg 9>&- --batch --quiet --no-autostart --status-fd 3 --output "$tmp/Release" --decrypt "$tmp/InRelease" 3> "$tmp/status" 2>/dev/null || rc=$?
+    gpg 9>&- --batch --quiet --no-autostart --status-fd 3 --output "$tmp/$suite.Release" --decrypt "$tmp/$suite.InRelease" 3> "$tmp/$suite.status" 2>/dev/null || rc=$?
     awk -v f="$FPR" '$1 != "[GNUPG:]" { next }
         $2 == "VALIDSIG" { n++; if ($NF == f) ok = 1 }
         $2 == "GOODSIG" { good++ }
         $2 ~ /^(REVKEYSIG|EXPKEYSIG|EXPSIG|BADSIG|ERRSIG|ERROR|FAILURE|NODATA)$/ { bad = 1 }
-        END { exit !(ok && n == 1 && good == 1 && !bad) }' "$tmp/status" && [ "$rc" = 0 ] && [ -f "$tmp/Release" ] \
-        || die "InRelease from $SUITE is not validly signed by $FPR$([ "$fresh" = 1 ] || echo " (if upstream has re-issued its key, remove $KEY and run again: the new one must have the same fingerprint)"); nothing installed"
-    # It must be the release suite's index (the key signs other suites too), with a date.
-    [ "$(awk '$1 == "Suite:" { print $2; n++ } END { if (n != 1) print "?" }' "$tmp/Release")" = release ] \
-        || die "the signed index is not the release suite's; nothing installed"
-    d="$(awk '/^Date:/ { sub(/^Date:[ \t]*/, ""); print; exit }' "$tmp/Release")"
+        END { exit !(ok && n == 1 && good == 1 && !bad) }' "$tmp/$suite.status" && [ "$rc" = 0 ] && [ -f "$tmp/$suite.Release" ] \
+        || die "InRelease from $url is not validly signed by $FPR$([ "$fresh" = 1 ] || echo " (if upstream has re-issued its key, remove $KEY and run again: the new one must have the same fingerprint)"); nothing installed"
+    # It must be this suite's index (the key signs every suite), with a date.
+    [ "$(awk '$1 == "Suite:" { print $2; n++ } END { if (n != 1) print "?" }' "$tmp/$suite.Release")" = "$suite" ] \
+        || die "the signed index from $url is not the $suite suite's; nothing installed"
+    d="$(awk '/^Date:/ { sub(/^Date:[ \t]*/, ""); print; exit }' "$tmp/$suite.Release")"
     [[ "$d" =~ ^[A-Z][a-z]{2},\ [0-9]{1,2}\ [A-Z][a-z]{2}\ [0-9]{4}\ [0-9]{2}:[0-9]{2}:[0-9]{2}\ (UTC|GMT|\+0000)$ ]] \
-        || die "the signed index has no usable date; nothing installed"
+        || die "the signed index ($suite) has no usable date; nothing installed"
     s_date="$(date -u -d "$d" +%s 2>/dev/null)" || s_date=""
-    [[ "$s_date" =~ ^[0-9]+$ ]] || die "the signed index has no usable date; nothing installed"
-    [ "$s_date" -le "$(( $(date -u +%s) + 86400 ))" ] || die "the signed index is dated in the future (is this host's clock right?); nothing installed"
+    [[ "$s_date" =~ ^[0-9]+$ ]] || die "the signed index ($suite) has no usable date; nothing installed"
+    [ "$s_date" -le "$(( $(date -u +%s) + 86400 ))" ] || die "the signed index ($suite) is dated in the future (is this host's clock right?); nothing installed"
     # " <sha256> <size> <path>" lines under "SHA256:"
     want="$(awk -v p="main/binary-$DEB_ARCH/Packages" '
         /^SHA256:/ { s = 1; next } /^[^ ]/ { s = 0 }
-        s && $3 == p { print $1, $2; exit }' "$tmp/Release")"
-    [[ "$want" =~ ^[0-9a-f]{64}\ [0-9]+$ ]] || die "the signed index names no sha256 for main/binary-$DEB_ARCH/Packages; nothing installed"
-    get "$SUITE/main/binary-$DEB_ARCH/Packages" Packages || die "could not fetch the package index from $SUITE"
-    got="$(sha256sum < "$tmp/Packages" | cut -d' ' -f1) $(stat -c %s "$tmp/Packages")"
-    [ "$got" = "$want" ] || die "the package index does not match the signed index; nothing installed"
+        s && $3 == p { print $1, $2; exit }' "$tmp/$suite.Release")"
+    [[ "$want" =~ ^[0-9a-f]{64}\ [0-9]+$ ]] || die "the signed index ($suite) names no sha256 for main/binary-$DEB_ARCH/Packages; nothing installed"
+    get "$url/main/binary-$DEB_ARCH/Packages" "$suite.Packages" || die "could not fetch the package index from $url"
+    got="$(sha256sum < "$tmp/$suite.Packages" | cut -d' ' -f1) $(stat -c %s "$tmp/$suite.Packages")"
+    [ "$got" = "$want" ] || die "the package index ($suite) does not match the signed index; nothing installed"
     # the runsc stanza: one "Field: value" per line, stanzas parted by an empty line
     # (exactly one for runsc: two would leave the choice to their order)
+    s_ver="" s_file="" s_sha="" s_size=""
     read -r s_ver s_file s_sha s_size _ < <(awk '
         function out() { if (pkg == "runsc") { n++; line = ver " " file " " sha " " size } pkg = ver = file = sha = size = "" }
         /^$/ { out(); next }
         $1 == "Package:" { pkg = $2 } $1 == "Version:" { ver = $2 } $1 == "Filename:" { file = $2 }
         $1 == "SHA256:" { sha = $2 } $1 == "Size:" { size = $2 }
-        END { out(); if (n == 1) print line }' "$tmp/Packages") || true
-    [[ "${s_ver:-}" =~ ^[0-9]{8}\.[0-9]{1,4}$ ]] || die "the package index names no usable runsc version (or more than one runsc); nothing installed"
-    [ "${s_file:-}" = "pool/$s_ver/binary-$DEB_ARCH/runsc.deb" ] || die "the package index names an unexpected file for runsc $s_ver; nothing installed"
-    [[ "${s_sha:-}" =~ ^[0-9a-f]{64}$ && "${s_size:-}" =~ ^[0-9]+$ ]] || die "the package index has no sha256 and size for runsc $s_ver; nothing installed"
+        END { out(); if (n == 1) print line }' "$tmp/$suite.Packages") || true
+    [[ "${s_ver:-}" =~ ^[0-9]{8}\.[0-9]{1,4}$ ]] || die "the package index ($suite) names no usable runsc version (or more than one runsc); nothing installed"
+    [ "${s_file:-}" = "pool/$s_ver/binary-$DEB_ARCH/runsc.deb" ] || die "the package index ($suite) names an unexpected file for runsc $s_ver; nothing installed"
+    [[ "${s_sha:-}" =~ ^[0-9a-f]{64}$ && "${s_size:-}" =~ ^[0-9]+$ ]] || die "the package index ($suite) has no sha256 and size for runsc $s_ver; nothing installed"
+}
+signed_index() {
+    local r_ver r_file r_sha r_size r_date day
+    signed_key
+    signed_suite release
+    r_ver=$s_ver r_file=$s_file r_sha=$s_sha r_size=$s_size r_date=$s_date day=${s_ver%%.*}
+    if signed_suite "$day" optional; then
+        # a build of that date, and not an older one than the release suite's
+        [ "${s_ver%%.*}" = "$day" ] || die "the $day suite's index names runsc $s_ver, not a build of that date; nothing installed"
+        ! older "release-$s_ver" "release-$r_ver" || die "the $day suite's index names runsc $s_ver, older than the release suite's $r_ver (a replayed index?); nothing installed"
+    else
+        s_ver=$r_ver s_file=$r_file s_sha=$r_sha s_size=$r_size
+    fi
+    s_date=$r_date      # the replay check goes by the release suite's index
     # The key is kept once it has verified a release (a check changes nothing, so it keeps none).
     if [ "$fresh" = 1 ] && [ "$mode" != check ]; then
         install -m 0644 "$tmp/key.asc" "$KEY.new" && mv -f "$KEY.new" "$KEY"
@@ -258,7 +290,7 @@ point_release_note() {
     [[ "$a" =~ ^[0-9a-f]{128}$ && "$b" =~ ^[0-9a-f]{128}$ ]] || return 0
     [ "$a" != "$b" ] || return 0
     [ "$a" != "$(rec tarball || true)" ] || return 0      # the one installed with --unsigned
-    echo "note (unverified: the bucket's checksum files say so, and they are not signed): the bucket's latest tarball is not the signed release $s_ver. If upstream's release list shows a point release you want, $cmd --unsigned takes it on its checksum alone"
+    echo "note (unverified: the bucket's checksum files say so, and they are not signed): the bucket's latest tarball is not the signed release $s_ver. If upstream's release list shows a newer build you want, $cmd --unsigned takes it on its checksum alone"
 }
 
 mkdir -m 0700 "$tmp/new"

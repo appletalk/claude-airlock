@@ -84,8 +84,9 @@ STUB
     echo "KEY $FPR" > "$WEB/gvisor.dev/archive.key"
 }
 
-# publish <version> [date] [file in the package's /usr/bin...]: the apt suite serves this release,
-# signed by $SIGNER (default: the pinned key); the bucket's tarball checksums say latest is it.
+# publish <version> [date] [file in the package's /usr/bin...]: the apt suite $SUITE_NAME
+# (default: release) serves this release, signed by $SIGNER (default: the pinned key); the
+# bucket's tarball checksums say latest is it.
 publish() {
     local v="$1" d="${2:-Wed, 16 Dec 2026 22:17:57 +0000}" w="$T/pkg" a="${DEBARCH:-amd64}" f
     shift; [ $# -eq 0 ] || shift
@@ -96,7 +97,7 @@ publish() {
     echo "helper $v" > "$w/usr/bin/gvisor-bin/gvisor_sentry"
     echo conf > "$w/etc/containerd/runsc.toml"; echo doc > "$w/usr/share/doc/copyright"
     for f in "$@"; do mkdir -p "$w/usr/bin/$(dirname "$f")"; echo x > "$w/usr/bin/$f"; done
-    local pool="$G/pool/$v/binary-$a" idx="$G/dists/release/main/binary-$a"
+    local pool="$G/pool/$v/binary-$a" idx="$G/dists/${SUITE_NAME:-release}/main/binary-$a"
     mkdir -p "$pool" "$idx"
     tar -cf "$pool/runsc.deb" -C "$w" .
     {
@@ -111,15 +112,16 @@ publish() {
 }
 # sign [date]: InRelease over the package index as it is now
 sign() {
-    local a="${DEBARCH:-amd64}" p="$G/dists/release/main/binary-${DEBARCH:-amd64}/Packages"
+    local a="${DEBARCH:-amd64}" sn="${SUITE_NAME:-release}"
+    local p="$G/dists/$sn/main/binary-$a/Packages"
     {
         echo "SIGNED ${SIGNER:-$FPR}${SIGHOW:+ $SIGHOW}"
-        printf 'Origin: Example\nSuite: %s\nDate: %s\nArchitectures: amd64 arm64\nComponents: main\n' "${SUITE:-release}" "${1:-Wed, 16 Dec 2026 22:17:57 +0000}"
+        printf 'Origin: Example\nSuite: %s\nDate: %s\nArchitectures: amd64 arm64\nComponents: main\n' "${SUITE:-$sn}" "${1:-Wed, 16 Dec 2026 22:17:57 +0000}"
         printf 'MD5Sum:\n %s %s main/binary-%s/Packages\n' "$(md5sum < "$p" | cut -d' ' -f1)" "$(stat -c %s "$p")" "$a"
         printf 'SHA256:\n %s %s main/binary-other/Packages\n' "$(printf '1%.0s' {1..64})" 5
         printf ' %s %s main/binary-%s/Packages\n' "$(sha256sum < "$p" | cut -d' ' -f1)" "$(stat -c %s "$p")" "$a"
         printf 'SHA512:\n %s %s main/binary-%s/Packages\n' "$(printf '2%.0s' {1..128})" 5 "$a"
-    } > "$G/dists/release/InRelease"
+    } > "$G/dists/$sn/InRelease"
 }
 # tarball <release>: what the bucket's latest tarball is now (for --unsigned)
 tarball() {
@@ -245,7 +247,7 @@ nothing_installed() { [ ! -e "$R/usr/local/bin/runsc" ] && [ ! -e "$S" ]; }
     publish 20261214.0
     echo >> "$G/dists/release/main/binary-amd64/Packages"
     run "$U"
-    [ "$status" -ne 0 ]; [[ "$output" == *"package index does not match the signed index"* ]] || { echo "$output"; return 1; }
+    [ "$status" -ne 0 ]; [[ "$output" == *"package index (release) does not match the signed index"* ]] || { echo "$output"; return 1; }
     nothing_installed
     publish 20261214.0
     echo x >> "$G/pool/20261214.0/binary-amd64/runsc.deb"
@@ -471,4 +473,42 @@ nothing_installed() { [ ! -e "$R/usr/local/bin/runsc" ] && [ ! -e "$S" ]; }
     run "$U"
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     [ ! -L "$K" ] && [ "$(cat "$K")" = "KEY $FPR" ] && [ "$(cat "$T/elsewhere")" = "KEY $OTHER" ]
+}
+
+@test "a point release is taken signed, through the suite of the release's date" {
+    publish 20261214.0
+    SUITE_NAME=20261214 publish 20261214.4 "Thu, 17 Dec 2026 09:00:00 +0000"
+    run "$U" --check
+    [ "$status" -eq 10 ]
+    run "$U"
+    [ "$status" -eq 0 ] || { echo "$output"; return 1; }
+    [[ "$output" == *"installed runsc release-20261214.4 (was none) (signed)"* ]] || { echo "$output"; return 1; }
+    [[ "$output" != *"note (unverified"* ]] || { echo "$output"; return 1; }
+    fetched 'pool/20261214.4/binary-amd64/runsc.deb'
+    ! fetched 'pool/20261214.0/binary-amd64/runsc.deb' || return 1
+    grep -qx 'release release-20261214.4' "$S" && grep -qx 'source signed' "$S"
+    run "$U"
+    [ "$status" -eq 0 ]; [[ "$output" == *"up to date"*"release-20261214.4 is the latest signed release"* ]] || { echo "$output"; return 1; }
+    # the date suite gone again (withheld): the release suite's older build is not taken over the recorded one
+    rm -r "$G/dists/20261214"
+    run "$U"
+    [ "$status" -ne 0 ]; [[ "$output" == *"older than the recorded release-20261214.4"* ]] || { echo "$output"; return 1; }
+}
+
+@test "the date suite must verify like the release suite, and name a build of its date, not an older one" {
+    publish 20261214.0
+    SUITE_NAME=20261214 SIGHOW=BADSIG publish 20261214.4
+    run "$U"
+    [ "$status" -ne 0 ]; [[ "$output" == *"dists/20261214 is not validly signed"* ]] || { echo "$output"; return 1; }
+    SUITE_NAME=20261214 SUITE=release publish 20261214.4
+    run "$U"
+    [ "$status" -ne 0 ]; [[ "$output" == *"is not the 20261214 suite's"* ]] || { echo "$output"; return 1; }
+    SUITE_NAME=20261214 publish 20261221.0
+    run "$U"
+    [ "$status" -ne 0 ]; [[ "$output" == *"not a build of that date"* ]] || { echo "$output"; return 1; }
+    publish 20261214.3
+    SUITE_NAME=20261214 publish 20261214.1
+    run "$U"
+    [ "$status" -ne 0 ]; [[ "$output" == *"older than the release suite's 20261214.3"* ]] || { echo "$output"; return 1; }
+    nothing_installed
 }
