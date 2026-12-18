@@ -20,13 +20,13 @@ AIRLOCK_RUNTIME=runsc
 The launcher refuses to start the box (it never falls back to the engine's own runtime) when:
 
 - the engine isn't podman, or the project's egress posture isn't `proxy`;
-- `/usr/local/bin/runsc` (`AIRLOCK_RUNSC`, an absolute path) is missing, or not root's alone:
-  the file, every file and directory under `gvisor-bin/` beside it (gVisor's helpers, which runsc
-  runs), and every directory from it up to `/` must be owned by root and writable by root alone
-  (a sticky directory excepted). `sudo update-runsc` installs it so. The resolved path is what
-  podman gets, so a link on the way, re-pointed later, changes nothing. With agent users, set
-  `AIRLOCK_RUNSC` in their root-owned config along with `AIRLOCK_RUNTIME`, so it can't come from
-  the environment;
+- `/usr/local/bin/runsc` (`AIRLOCK_RUNSC`) is missing, or not root's alone. It has to be an
+  absolute path with no link on the way (whoever owns a link could point it at another binary
+  before a launch). The file and everything under `gvisor-bin/` beside it (gVisor's helpers, which
+  runsc runs) must be owned by root, writable by root alone, readable whole and not on FUSE;
+  runsc's own directory root's and writable by root alone; every directory above it the same, or
+  root's and sticky. `sudo update-runsc` installs it so. With agent users, set `AIRLOCK_RUNSC` in
+  their root-owned config along with `AIRLOCK_RUNTIME`, so it can't come from the environment;
 - `kernel.yama.ptrace_scope` is 2 or 3 (below).
 
 The box runs with these runsc flags:
@@ -53,8 +53,8 @@ client`); the launcher accepts such a proxy socket when it is the caller's alone
 only root writes ([configuration.md](configuration.md#the-socket-rule)).
 
 `airlock doctor` checks the same requirements and starts a throwaway box under gVisor, which has
-to report gVisor's kernel (`uname -r` ending in `-gvisor`), refuse `unshare` (the seccomp profile
-in force inside gVisor) and fail to write a read-only bind.
+to report gVisor's kernel (`uname -r` with `gvisor` in it), have `unshare` refused by the seccomp
+profile (in force inside gVisor) and fail to write a read-only bind it can read.
 
 ## Install and update
 

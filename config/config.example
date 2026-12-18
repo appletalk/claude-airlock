@@ -159,11 +159,11 @@ AIRLOCK_ARTIFACT_DIRS=".venv node_modules"
 # AIRLOCK_PIDS_LIMIT=4096
 # AIRLOCK_MEMORY=
 
-#   AIRLOCK_RUNTIME — the box's runtime. EMPTY by default (the engine's own, crun). runsc runs
-#   every box under gVisor: a user-space kernel between the box and the host's. Podman and the
-#   proxy egress posture only; no per-box pids or memory limit then; the host needs
-#   kernel.yama.ptrace_scope 1 (docs/gvisor.md). AIRLOCK_RUNSC: where runsc is (default
-#   /usr/local/bin/runsc), root's alone up to /.
+#   AIRLOCK_RUNTIME — the box's runtime. EMPTY by default (the engine's own: crun under podman).
+#   runsc runs every box under gVisor: a user-space kernel between the box and the host's. Podman
+#   and the proxy egress posture only; no per-box pids or memory limit then; the host needs
+#   kernel.yama.ptrace_scope 0 or 1 (docs/gvisor.md). AIRLOCK_RUNSC: where runsc is (default
+#   /usr/local/bin/runsc), its real path, root's alone up to /.
 # AIRLOCK_RUNTIME=
 # AIRLOCK_RUNSC=/usr/local/bin/runsc
 

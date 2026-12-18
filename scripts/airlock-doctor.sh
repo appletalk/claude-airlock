@@ -216,7 +216,7 @@ case "$RUNTIME" in
     source "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/runsc-check.sh"
     if _rc="$(airlock_runsc_check "$RUNSC" 2>&1)"; then
       RUNSC="$_rc"
-      ok "$RUNSC, its helpers and every directory up to / are root's alone ($("$RUNSC" --version 2>/dev/null | head -n 1))"
+      ok "$RUNSC$([ -d "${RUNSC%/*}/gvisor-bin" ] && echo ", its helpers") and every directory up to / are root's ($("$RUNSC" --version 2>/dev/null | head -n 1))"
     else
       bad "runsc: $_rc (sudo update-runsc installs it so); every launch is refused"; _rok=0
     fi
@@ -226,38 +226,49 @@ case "$RUNTIME" in
       *) bad "kernel.yama.ptrace_scope is $_ps: gVisor with directfs off needs 1 under rootless podman (docs/gvisor.md)"; _rok=0 ;;
     esac
     if [ "$_rok" = 1 ]; then
-      # Three things the box has to show: gVisor's kernel, not the host's; the seccomp profile in
-      # force inside gVisor (oci-seccomp: it refuses unshare); a read-only bind that holds (the
-      # launcher binds git config and hooks read-only inside the read-write workspace).
+      # Three things the box has to show, each on a line of its own: gVisor's kernel, not the
+      # host's; the seccomp profile in force inside gVisor (oci-seccomp: unshare gets the profile's
+      # EPERM, not some other failure); a read-only bind that holds (the launcher binds git config
+      # and hooks read-only inside the read-write workspace), read first so a missing file can't
+      # pass for a refused write.
       _rof="$(mktemp)"; echo doctor > "$_rof"
+      trap 'rm -f "$_rof"' EXIT
       # shellcheck disable=SC2016  # the script runs in the box, expanded there
-      if _k="$("$ENGINE" --runtime "$RUNSC" --runtime-flag ignore-cgroups --runtime-flag network=none \
+      _k="$("$ENGINE" --runtime "$RUNSC" --runtime-flag ignore-cgroups --runtime-flag network=none \
             --runtime-flag host-uds=open --runtime-flag directfs=false --runtime-flag oci-seccomp \
             run --rm --log-driver none --network none --userns=keep-id:uid=1000,gid=1000 \
             --cap-drop=ALL --security-opt=no-new-privileges \
             --security-opt "seccomp=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../image/seccomp.json" \
             -v "$_rof:/airlock-doctor-ro:ro" --user 1000:1000 \
-            --entrypoint /bin/sh "$IMAGE" -c 'echo "kernel $(uname -r)"
-              if command -v unshare >/dev/null; then unshare -Ur true 2>/dev/null && echo "unshare allowed" || echo "unshare refused"; else echo "unshare missing"; fi
-              (echo x > /airlock-doctor-ro) 2>/dev/null && echo "ro written" || echo "ro held"' 2>&1)"; then
-        case "$_k" in
-          *"kernel "*gvisor*) ok "a box under gVisor starts and reports gVisor's kernel ($(sed -n 's/^kernel //p' <<< "$_k"))" ;;
-          *) bad "the box ran, but reported the kernel '$(sed -n 's/^kernel //p' <<< "$_k")', not gVisor's" ;;
-        esac
-        case "$_k" in
-          *"unshare refused"*) ok "the box's seccomp profile is in force inside gVisor (unshare refused)" ;;
-          *"unshare missing"*) warn "no unshare in $IMAGE: whether the seccomp profile holds inside gVisor wasn't checked" ;;
-          *) bad "unshare worked in the box: the seccomp profile is NOT in force inside gVisor" ;;
-        esac
-        case "$_k" in
-          *"ro held"*) ok "a read-only bind holds inside gVisor" ;;
-          *) bad "the box wrote to a read-only bind" ;;
-        esac
-      else
+            --entrypoint /bin/sh "$IMAGE" -c 'echo "airlock-kernel $(uname -r)"
+              if command -v unshare >/dev/null; then echo "airlock-unshare $(unshare -U true 2>&1 && echo allowed)"; else echo "airlock-unshare missing"; fi
+              if [ "$(cat /airlock-doctor-ro 2>/dev/null)" != doctor ]; then echo "airlock-ro unreadable"
+              elif (echo x > /airlock-doctor-ro) 2>/dev/null; then echo "airlock-ro written"; else echo "airlock-ro held"; fi' 2>&1)"
+      _krc=$?
+      _kl="$(sed -n 's/^airlock-kernel //p' <<< "$_k")"
+      _ul="$(sed -n 's/^airlock-unshare //p' <<< "$_k")"
+      _rl="$(sed -n 's/^airlock-ro //p' <<< "$_k")"
+      if [ "$_krc" != 0 ] || [ -z "$_kl" ]; then
         bad "a box under gVisor did not start:"; printf '%s\n' "$_k" | tail -n 5 | sed 's/^/        /'
+      else
+        case "$_kl" in
+          *gvisor*) ok "a box under gVisor starts and reports gVisor's kernel ($_kl)" ;;
+          *) bad "the box ran, but reported the kernel '$_kl', not gVisor's" ;;
+        esac
+        case "$_ul" in
+          *"Operation not permitted"*) ok "the box's seccomp profile is in force inside gVisor (unshare refused by it)" ;;
+          missing) warn "no unshare in $IMAGE: whether the seccomp profile holds inside gVisor wasn't checked" ;;
+          *allowed*) bad "unshare worked in the box: the seccomp profile is NOT in force inside gVisor" ;;
+          *) bad "unshare failed in the box, but not with the profile's refusal: '$_ul'" ;;
+        esac
+        case "$_rl" in
+          held) ok "a read-only bind holds inside gVisor" ;;
+          written) bad "the box wrote to a read-only bind" ;;
+          *) bad "the box couldn't read its read-only bind ('${_rl:-no answer}'): the check proves nothing" ;;
+        esac
       fi
       [ "$(cat "$_rof")" = doctor ] || bad "the read-only file changed on the host"
-      rm -f "$_rof"
+      rm -f "$_rof"; trap - EXIT
     fi ;;
   *) bad "AIRLOCK_RUNTIME='$RUNTIME' is not runsc (or empty): every launch is refused" ;;
 esac

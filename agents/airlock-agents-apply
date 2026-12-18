@@ -1793,8 +1793,9 @@ if [ "$AUDIT" = on ]; then
         fi
     done
 fi
-# gVisor's runsc: boxes don't run under it yet, so a missing one is only a note (none with runsc
-# off). One anyone but root can write is a pause whatever the setting, while it is there: the
+# gVisor's runsc: boxes run under it only where an agent's config says so (AIRLOCK_RUNTIME=runsc;
+# the launcher then checks it in full, lib/runsc-check.sh), so a missing one is only a note (none
+# with runsc off). One anyone but root can write is a pause whatever the setting, while it is there: the
 # agent users' boxes would run under that binary.
 rs="$ROOT/usr/local/bin/runsc"
 if [ ! -e "$rs" ] && [ ! -L "$rs" ]; then

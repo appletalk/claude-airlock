@@ -38,7 +38,7 @@ see [dedicated-user.md](dedicated-user.md)).
 | `AIRLOCK_PIDS_LIMIT` | `4096` | Process-count cap for the box. `0` or empty uses the engine default (podman 2048, docker unlimited). |
 | `AIRLOCK_MEMORY` | empty (no limit) | Host RAM ceiling for the box, e.g. `8g`. Too low a cap breaks real builds, so set it deliberately. |
 | `AIRLOCK_RUNTIME` | empty (the engine's own) | `runsc`: boxes under gVisor ([gvisor.md](gvisor.md#running-boxes-under-gvisor)). Host config or environment only. No per-box limits then. |
-| `AIRLOCK_RUNSC` | `/usr/local/bin/runsc` | Where runsc is; must be root's alone, in a directory root's alone. |
+| `AIRLOCK_RUNSC` | `/usr/local/bin/runsc` | Where runsc is: an absolute, real path (no link on the way); the file, its `gvisor-bin/` helpers and every directory up to `/` root's alone ([gvisor.md](gvisor.md#running-boxes-under-gvisor)). |
 | `AIRLOCK_TZ` | `$TZ`, else the host's zone, else UTC | The box's timezone, a zone name such as `Europe/Berlin`. The host's zone comes from `timedatectl` or `/etc/localtime`. |
 | `AIRLOCK_GIT_NAME`, `AIRLOCK_GIT_EMAIL` | your host's global git `user.name` / `user.email` | Git identity in the box. A repo's own `.git/config` still wins. |
 | `AIRLOCK_GIT_RO` | `1` | Bind the git config and hooks of read-write repos read-only. `0` turns it off. See [security-model.md](security-model.md#git-config-and-hooks-are-read-only-in-the-box). |

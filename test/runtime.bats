@@ -30,7 +30,8 @@ STUB
   S="$SD/anthropic.sock"; mksock "$S"; owns "$SVC" "$S"
   # a runsc as update-runsc installs it: root's 0755, its helpers too, every directory up to /
   # root's (owners faked by path, so the canonical one)
-  RD="$(readlink -f "$BATS_TEST_TMPDIR")/rbin"; mkdir -p "$RD/gvisor-bin"; chmod 755 "$RD" "$RD/gvisor-bin"; rootdirs "$RD"
+  # (deep enough that its upper directories aren't the proxy socket's too)
+  RD="$(readlink -f "$BATS_TEST_TMPDIR")/r/a/b/rbin"; mkdir -p "$RD/gvisor-bin"; chmod 755 "$RD" "$RD/gvisor-bin"; rootdirs "$RD"
   export TEST_RUNSC="$RD/runsc"; printf '#!/bin/sh\n' > "$TEST_RUNSC"; chmod 755 "$TEST_RUNSC"; owns 0 "$TEST_RUNSC"
   printf 'x\n' > "$RD/gvisor-bin/gvisor_sentry"; chmod 755 "$RD/gvisor-bin/gvisor_sentry"
   owns 0 "$RD/gvisor-bin"; owns 0 "$RD/gvisor-bin/gvisor_sentry"
@@ -131,23 +132,53 @@ refused_with() {  # refused_with <text>
 @test "runsc: every directory up to / must be root's and writable by root alone" {
   p="$(mkproj rdirs)"
   owns 1000 "$RD"
-  TEST_RUNTIME=runsc run _launch "$p"; refused_with "'$RD' (holding or above '$TEST_RUNSC') must be root's"
+  TEST_RUNTIME=runsc run _launch "$p"; refused_with "'$RD' (holding '$TEST_RUNSC') must be root's"
   owns 0 "$RD"; owns 1000 "$(dirname "$RD")"
-  TEST_RUNTIME=runsc run _launch "$p"; refused_with "'$(dirname "$RD")' (holding or above"
+  TEST_RUNTIME=runsc run _launch "$p"; refused_with "'$(dirname "$RD")' (above '$TEST_RUNSC')"
   owns 0 "$(dirname "$RD")"
+  top="$(readlink -f "$BATS_TEST_TMPDIR")/r"; owns 1000 "$top"
+  TEST_RUNTIME=runsc run _launch "$p"; refused_with "'$top' (above '$TEST_RUNSC')"
+  owns 0 "$top"
   for m in 775 777; do
     chmod $m "$RD"
-    TEST_RUNTIME=runsc run _launch "$p"; chmod 755 "$RD"; refused_with "'$RD' (holding or above"
+    TEST_RUNTIME=runsc run _launch "$p"; chmod 755 "$RD"; refused_with "'$RD' (holding '$TEST_RUNSC')"
   done
 }
 
-@test "runsc: a path through a link is resolved, and podman gets the resolved one" {
+@test "runsc: a path through a link, or not the real one, is refused (a link's owner could re-point it)" {
   p="$(mkproj rlink)"
   L="$(readlink -f "$BATS_TEST_TMPDIR")/via"; ln -s "$RD" "$L"
-  TEST_RUNTIME=runsc TEST_RUNSC="$L/runsc" run _launch "$p"
-  launched || { echo "$output"; return 1; }
-  before_run | grep -qx -- "$TEST_RUNSC" || { before_run; return 1; }
-  ! before_run | grep -q -- "$L" || return 1
+  TEST_RUNTIME=runsc TEST_RUNSC="$L/runsc" run _launch "$p"; refused_with "goes through a link or isn't the real path ($TEST_RUNSC)"
+  TEST_RUNTIME=runsc TEST_RUNSC="$RD/gvisor-bin/../runsc" run _launch "$p"; refused_with "isn't the real path"
+  TEST_RUNTIME=runsc TEST_RUNSC="$RD" run _launch "$p"; refused_with "'$RD' is not a regular file"
+}
+
+@test "runsc: nested helpers, unreadable ones, and FUSE are refused; runsc's own directory may not be sticky" {
+  p="$(mkproj rmore)"
+  mkdir "$RD/gvisor-bin/sub"; printf 'x\n' > "$RD/gvisor-bin/sub/h"; owns 0 "$RD/gvisor-bin/sub"; owns 1000 "$RD/gvisor-bin/sub/h"
+  TEST_RUNTIME=runsc run _launch "$p"; refused_with "gVisor's helper '$RD/gvisor-bin/sub/h' is not root's alone"
+  owns 0 "$RD/gvisor-bin/sub/h"; chmod 0777 "$RD/gvisor-bin/sub/h"; chmod 0111 "$RD/gvisor-bin/sub"
+  TEST_RUNTIME=runsc run _launch "$p"; chmod 0755 "$RD/gvisor-bin/sub"; refused_with "can't be read whole"
+  rm -rf "$RD/gvisor-bin/sub"
+  chmod 1777 "$RD/gvisor-bin"
+  TEST_RUNTIME=runsc run _launch "$p"; chmod 0755 "$RD/gvisor-bin"; refused_with "gVisor's helper '$RD/gvisor-bin' is not root's alone"
+  chmod 1777 "$RD"
+  TEST_RUNTIME=runsc run _launch "$p"; chmod 0755 "$RD"; refused_with "'$RD' (holding '$TEST_RUNSC') must be root's and writable by root alone"
+}
+
+# Two cases the launcher can't show without tripping the proxy socket's own check first (it shares
+# / and the filesystem type): the check itself, called directly with the same stubs.
+@test "the check itself: the walk reaches /, and FUSE is refused" {
+  source "$BATS_TEST_DIRNAME/../lib/runsc-check.sh"
+  PATH="$STUBBIN:$PATH"
+  run airlock_runsc_check "$TEST_RUNSC"
+  [ "$status" -eq 0 ] && [ "$output" = "$TEST_RUNSC" ] || { echo "$output"; return 1; }
+  owns 1000 /
+  run airlock_runsc_check "$TEST_RUNSC"
+  [ "$status" -ne 0 ] && [[ "$output" == *"'/' (above '$TEST_RUNSC') must be root's"* ]] || { echo "$output"; return 1; }
+  owns 0 /
+  FAKE_FSTYPE=fuse.sshfs run airlock_runsc_check "$TEST_RUNSC"
+  [ "$status" -ne 0 ] && [[ "$output" == *"is on a FUSE filesystem"* ]] || { echo "$output"; return 1; }
 }
 
 @test "runsc: airlock exec and airlock shell get the same flags" {
