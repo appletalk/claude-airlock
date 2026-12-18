@@ -163,6 +163,27 @@ check denied "$OP delete $A's request" "$OP" unlink "$Q/requests/$TAG-$A-req"
 check denied "$A rename over $OP's request" "$A" rename "$Q/requests/$TAG-$A-req" "$Q/requests/$TAG-$OP-req"
 check ok "$A delete its own request" "$A" unlink "$Q/requests/$TAG-$A-req"
 
+echo "== box/: what the boxes mount is each user's own, and closed to everyone else even if its owner opens it"
+# No box mounts the queue dirs above: a box reaches only what its user owns (docs/gvisor.md).
+boxdirs=("$A|$Q/box/$A/requests" "$A|$Q/box/$A/answers" "$W|$Q/box/$W/in" "$W|$Q/box/$W/out" "$G|$Q/box/$G/in" "$G|$Q/box/$G/out")
+for row in "${boxdirs[@]}"; do
+    u=${row%%|*} d=${row#*|}
+    [ "$(stat -c %U:%G "$d" 2>/dev/null)" = "$u:$(id -gn "$u")" ] && pass "$d is $u's own" || fail "$d is not $u's own (owner and group)"
+    [ "$(stat -c %U:%a "${d%/*}" 2>/dev/null)" = root:750 ] && pass "${d%/*} is root's, 0750" || fail "${d%/*} is not root's 0750"
+    [ -z "$(getfacl -sp "$d" "${d%/*}" 2>/dev/null)" ] && pass "$d and the dir above carry no ACL" || fail "$d or the dir above carries an ACL"
+    check ok "$d: $u create" "$u" create "$d/$TAG-$u"
+    as "$u" chmod 0777 "$d" || fail "$u could not chmod its own $d"      # what a box could do to it
+    for o in $ALL; do
+        [ "$o" = "$u" ] && continue
+        check denied "$d (opened 0777 by $u): $o list" "$o" list "$d"
+        check denied "$d (opened 0777 by $u): $o create" "$o" create "$d/$TAG-$o"
+        check denied "$d (opened 0777 by $u): $o read $u's file" "$o" read "$d/$TAG-$u"
+    done
+    as "$u" chmod 0700 "$d"
+    check denied "$u can't move its $d away" "$u" rename "$d" "$d.$TAG-moved"
+done
+for u in $USERS; do check denied "$u create in $Q/box" "$u" create "$Q/box/$TAG-$u"; done
+
 fi
 
 echo "== the queue dir itself and the inbox"
@@ -177,6 +198,37 @@ check denied "nobody read a bundle file" nobody read "$f"
 for u in $W $G; do
     check denied "$u create in airlock/" "$u" create "$IN/airlock/$TAG-$u"
     check denied "$u list pastes/" "$u" list "$IN/pastes"
+done
+# What $A's boxes mount: its own copy of the pastes (its relay keeps it), closed to everyone else.
+[ "$(stat -c %U:%G "$IN/box/pastes" 2>/dev/null)" = "$A:$(id -gn "$A")" ] && pass "$IN/box/pastes is $A's own" || fail "$IN/box/pastes is not $A's own"
+[ "$(stat -c %U:%a "$IN/box" 2>/dev/null)" = root:750 ] && pass "$IN/box is root's, 0750" || fail "$IN/box is not root's 0750"
+check ok "$A create in box/pastes" "$A" create "$IN/box/pastes/$TAG-$A"
+as "$A" chmod 0777 "$IN/box/pastes"
+for o in $ALL; do [ "$o" = "$A" ] || check denied "box/pastes (opened 0777 by $A): $o list" "$o" list "$IN/box/pastes"; done
+as "$A" chmod 0700 "$IN/box/pastes"
+for l in default.target.wants/$A-relay.path timers.target.wants/$A-relay.timer; do
+    [ "$(readlink "/etc/systemd/user/$l")" = "/etc/systemd/user/${l#*/}" ] && pass "$l enabled" \
+        || fail "$l not enabled (sudo airlock-agents-apply --confirm)"
+done
+for unit in "$A-relay.path" "$A-relay.timer"; do
+    expect yes "$A: $unit active in its manager" systemctl --user -M "$A@" is-active --quiet "$unit"
+done
+# The relay end to end: a paste the operator drops reaches $A's copy, and goes from it when it goes.
+as "$OP" sh -c 'echo p > "$1" && chmod 0640 "$1"' sh "$IN/pastes/$TAG-paste" || fail "$OP could not write a paste probe"
+for _ in $(seq 20); do [ -e "$IN/box/pastes/$TAG-paste" ] && break; sleep 1; done
+expect yes "a paste reaches $A's own copy within 20 s (its relay)" test -f "$IN/box/pastes/$TAG-paste"
+[ "$(stat -c %U:%a "$IN/box/pastes/$TAG-paste" 2>/dev/null)" = "$A:600" ] && pass "the copy is $A's, 0600" || fail "the copy is not $A's 0600"
+rm -f "$IN/pastes/$TAG-paste"
+for _ in $(seq 20); do [ -e "$IN/box/pastes/$TAG-paste" ] || break; sleep 1; done
+expect no "a paste removed goes from $A's copy within 20 s" test -e "$IN/box/pastes/$TAG-paste"
+# Every directory $A's config hands its boxes is $A's own, or root's and readable by all (lib/).
+conf=/etc/claude-airlock/agents/$A.conf
+# shellcheck disable=SC2013  # the entries are words on one line
+for d in $(sed -n 's/^AIRLOCK_EXTRA_MOUNTS="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p; s/^AIRLOCK_PASTE_DIR=\(.*\)$/\1:ro/p' "$conf" 2>/dev/null); do
+    d=${d%:*}
+    if [ "$(stat -c %U:%G "$d" 2>/dev/null)" = "$A:$(id -gn "$A")" ]; then pass "$conf: $d is $A's own"
+    elif [ "$(stat -c %U "$d" 2>/dev/null)" = root ] && [ -n "$(find "$d" -maxdepth 0 -perm -005 2>/dev/null)" ]; then pass "$conf: $d is root's, readable by all"
+    else fail "$conf: $d is neither $A's own nor root's and readable by all: a box can't rely on reaching it (docs/gvisor.md)"; fi
 done
 
 echo "== tmpfiles and provision agree, and a re-run changes nothing"
@@ -349,7 +401,7 @@ for spec in $users; do
         mcheck ok "user@$n: writes its home" "$u" create "/home/$u/$TAG-w"
         mcheck ok "user@$n: writes its runtime dir" "$u" create "/run/user/$n/$TAG-w"
         mcheck ok "user@$n: writes its private /var/tmp" "$u" create "/var/tmp/$TAG-w"
-        if [ "$u" = "$W" ]; then rw="held reports log/$W"; else rw="answers quarantine log/$G"; fi
+        if [ "$u" = "$W" ]; then rw="held reports log/$W box/$W/in box/$W/out"; else rw="answers quarantine log/$G box/$G/in box/$G/out"; fi
         for q in $rw; do mcheck ok "user@$n: writes $q/" "$u" create "$Q/$q/$TAG-w"; done
         rm -f "/home/$u/$TAG-w" "/run/user/$n/$TAG-w"
     fi

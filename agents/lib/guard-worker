@@ -8,6 +8,9 @@
 #   reader box   claude -p, no tools, a JSON verdict (skipped after a high finding)
 #   release box  scanner + verdict -> answers/<id>.md, or quarantine/<id>/
 #
+# No box mounts the queue: this worker copies each step's inputs into the guard user's own
+# <queue>/box/<guard>/in and installs what the step wrote in out/ (worker-common.sh).
+#
 # A quarantined answer the operator releases (decisions/<id>.release) goes out through the
 # release box too. Each id's state is in ~/.local/state/<guard>-worker.
 set -uo pipefail
@@ -16,7 +19,6 @@ WORKER_ROLE=guard WORKSPACE_NAME=gate
 . "${AGENTS_WEB_COMMON:-/usr/local/lib/airlock-agents/worker-common.sh}"
 LOGD="$QUEUE/log/$AGENTS_GUARD"
 READER_TIMEOUT="${AGENTS_WEB_READER_TIMEOUT:-5m}"
-RELEASE_MOUNTS="$QUEUE/reports:ro $LOGD:ro $QUEUE/answers:rw $QUEUE/quarantine:rw"
 
 reader() {  # reader <id>: the verdict into the log (the release box parses it)
     local id=$1 uuid rc
@@ -38,13 +40,24 @@ gate() {  # gate <id>
     local id=$1 rc
     clear_ws || { log_stage "$id" scan "workspace not empty, skipped"; return 0; }
     rm -f -- "$LOGD/$id.reader.json"                          # never a verdict from an earlier try
-    box_step "$QUEUE/requests:ro $QUEUE/reports:ro" scan "$id"; rc=$?
+    # Gated once: an id that has its outcome (from before a crash) keeps it.
+    if [ -e "$QUEUE/answers/$id.md" ]; then set_state "$id" released; log_stage "$id" release "already released"; return 0; fi
+    if [ -e "$QUEUE/quarantine/$id" ]; then set_state "$id" quarantined; log_stage "$id" release "already quarantined"; return 0; fi
+    stage_reset answers quarantine || { log_stage "$id" scan "its own in/ and out/ are not usable, skipped"; return 0; }
+    if ! { stage_file requests "$id.json" && stage_dir reports "$id"; }; then failed "$id" scan "$EXIT_ERROR"; return; fi
+    box_step scan "$id"; rc=$?
     case $rc in
         "$EXIT_OK")   log_stage "$id" scan clean; reader "$id" ;;
         "$EXIT_HIGH") log_stage "$id" scan "high finding" "$rc" ;;
         *)            failed "$id" scan "$rc"; return ;;
     esac
-    box_step "$RELEASE_MOUNTS" release "$id"; rc=$?
+    # The reader's verdict (this worker's own log file, written from a box's output) joins in/.
+    if ! stage_file log "$id.reader.json" "$LOGD"; then failed "$id" release "$EXIT_ERROR"; return; fi
+    box_step release "$id"; rc=$?
+    case $rc in
+        "$EXIT_OK")         install_file answers "$id.md" || rc=$EXIT_ERROR ;;
+        "$EXIT_QUARANTINE") install_dir quarantine "$id" || rc=$EXIT_ERROR ;;
+    esac
     case $rc in
         "$EXIT_OK")         set_state "$id" released; log_stage "$id" release released ;;
         "$EXIT_QUARANTINE") set_state "$id" quarantined; log_stage "$id" release quarantined "$rc" ;;
@@ -65,7 +78,13 @@ while :; do
             quarantined|quarantined-tries-*)
                 [ -e "$QUEUE/decisions/$id.release" ] || continue
                 clear_ws || continue
-                box_step "$QUEUE/decisions:ro $QUEUE/quarantine:ro $QUEUE/answers:rw" release-approved "$id"; rc=$?
+                if [ -e "$QUEUE/answers/$id.md" ]; then rc=$EXIT_OK      # released before a crash
+                elif ! stage_reset answers; then log_stage "$id" release "its own in/ and out/ are not usable, skipped"; continue
+                elif ! { stage_file decisions "$id.release" && stage_dir quarantine "$id"; }; then rc=$EXIT_ERROR
+                else
+                    box_step release-approved "$id"; rc=$?
+                    [ "$rc" != "$EXIT_OK" ] || install_file answers "$id.md" || rc=$EXIT_ERROR
+                fi
                 if [ "$rc" = "$EXIT_OK" ]; then set_state "$id" released-by-operator; log_stage "$id" release "released by the operator"
                 elif [ "$rc" != "$EXIT_ERROR" ]; then log_stage "$id" release "box did not run, will retry" "$rc"
                 else

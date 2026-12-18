@@ -157,11 +157,21 @@ EOF
     run "$P" --confirm
     [ "$status" -eq 0 ] || { echo "$output"; return 1; }
     grep -qx 'AIRLOCK_EGRESS_PROXY=/run/airlock-envoy/agent-guard/agent-guard-anthropic.sock' "$E/agent-guard.conf"
-    # an agent config of the site's that doesn't mount the queue pauses the rollout, unchanged
+    # an agent config of the site's that doesn't mount the agent's queue dirs pauses the rollout, unchanged
     echo "# mine" > "$E/agent.conf"
     run "$P" --confirm
-    [ "$status" -eq 1 ]; [[ "$output" == *"paused, nothing changed"*"agent.conf doesn't mount the queue"* ]]
+    [ "$status" -eq 1 ]; [[ "$output" == *"paused, nothing changed"*"agent.conf doesn't mount agent's queue directories"* ]]
     [ "$(cat "$E/agent.conf")" = "# mine" ]
+    # so does one from before boxes had dirs of their own: the queue itself, the operator's paste dir
+    printf '%s\n' 'AIRLOCK_EXTRA_MOUNTS="/srv/agent-web/requests:rw /srv/agent-web/answers:ro /srv/agent-web/lib:ro"' > "$E/agent.conf"
+    run "$P" --confirm
+    [ "$status" -eq 1 ]; [[ "$output" == *"AIRLOCK_EXTRA_MOUNTS=\"/srv/agent-web/box/agent/requests:rw /srv/agent-web/box/agent/answers:ro /srv/agent-web/lib:ro\""* ]] || { echo "$output"; return 1; }
+    printf '%s\n' 'AIRLOCK_EXTRA_MOUNTS="/srv/agent-web/box/agent/requests:rw /srv/agent-web/box/agent/answers:ro /srv/agent-web/lib:ro"' 'AIRLOCK_PASTE_DIR=/srv/agent-inbox/pastes' > "$E/agent.conf"
+    run "$P" --confirm
+    [ "$status" -eq 1 ]; [[ "$output" == *"set AIRLOCK_PASTE_DIR=/srv/agent-inbox/box/pastes"* ]] || { echo "$output"; return 1; }
+    sed -i 's|^AIRLOCK_PASTE_DIR=.*|AIRLOCK_PASTE_DIR=/srv/agent-inbox/box/pastes|' "$E/agent.conf"
+    run "$P" --confirm
+    [[ "$output" != *"paused"* ]] || { echo "$output"; return 1; }
 }
 
 @test "a command name that shadows a system tool is refused" {
@@ -1184,7 +1194,7 @@ audit_render() { rm -rf "$T/ar"; "$P" --render "$T/ar" >/dev/null; }
     RENDER="$T/ar2"; "$P" --render "$RENDER" >/dev/null
     fake_queue_state
     run "$P" --check
-    [[ "$output" == *"ok   /srv/agent-inbox root 0755, pastes/ and airlock/ alice:agent 2750, airlock/ readable by agent-web and agent-guard and agent-audit"* ]] || { echo "$output" | grep inbox; return 1; }
+    [[ "$output" == *"ok   /srv/agent-inbox root 0755, pastes/ and airlock/ alice:agent 2750, box/pastes agent's own, airlock/ readable by agent-web and agent-guard and agent-audit"* ]] || { echo "$output" | grep inbox; return 1; }
 }
 
 @test "an auditor's Envoy listeners: Anthropic and the store's socket only, interception of Anthropic allowed; anything else pauses" {

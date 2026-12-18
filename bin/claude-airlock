@@ -1114,6 +1114,23 @@ _airlock_paste_dir_check() { _airlock_host_dir_check "$1" paste; }
 # may be group-writable (a queue several accounts write); it must be root's or this account's
 # and never world-writable. Every directory above it is still root's and root-writable only.
 _airlock_extra_mount_check() { _airlock_host_dir_check "$1" extra; }
+# Whether a box reaches a host directory under this launch's runtime. Under gVisor
+# (AIRLOCK_RUNTIME=runsc) every host file is opened by gVisor's gofer, which is the box's root:
+# on the host one of this account's subordinate ids, privileged only over files whose owner and
+# group are both this account's. On any other file it is "other": a group or ACL grant to this
+# account doesn't reach the box (docs/gvisor.md), only the world bits do. So a directory that is
+# someone else's is mounted only if everyone may read it; otherwise the box would get a mount it
+# can't open. Hand such files over as a copy of your own instead (lib/relay-copy;
+# docs/scratch-and-pastes.md, "A drop box instead").
+_airlock_box_reaches() {   # $1 = a directory that passed its check
+  local m
+  [ "$AIRLOCK_RUNTIME" = runsc ] || return 0
+  [ "$(stat -c %u:%g "$1")" != "$(id -u):$(id -g)" ] || return 0
+  m="$(stat -c %a "$1")"
+  [[ "$m" =~ ^[0-7]{3,4}$ ]] && (( (8#$m & 8#005) == 8#005 )) && return 0
+  echo "under gVisor (AIRLOCK_RUNTIME=runsc) a box reaches only directories that are yours (owner and group) or that everyone may read, and '$1' is neither: keep a copy of your own for the box instead (docs/gvisor.md)" >&2
+  return 1
+}
 _airlock_host_dir_check() {   # $1 = path, $2 = paste | extra
   local want="$1" kind="$2" c home d u m
   case "$want" in /*) ;; *) echo "'$want' must be an absolute path" >&2; return 1 ;; esac
@@ -2993,7 +3010,7 @@ _paste_pin=""
 _hostbind=""
 [ "$AIRLOCK_ENGINE" != podman ] || _hostbind=",nosuid,nodev"
 if [ -n "${AIRLOCK_PASTE_DIR:-}" ]; then
-  if _pc="$(_airlock_paste_dir_check "$AIRLOCK_PASTE_DIR" 2>&1)"; then
+  if _pc="$(_airlock_paste_dir_check "$AIRLOCK_PASTE_DIR" 2>&1)" && _pc="$(_airlock_box_reaches "$_pc" 2>&1 && printf '%s' "$_pc")"; then
     args+=( -v "$_pc:$_pc:ro$_hostbind" ); _pastes="$_pc"; _paste_pin="$(stat -c %d:%i "$_pc") $_pc"
   else
     echo "claude-airlock: NOT mounting AIRLOCK_PASTE_DIR: $_pc" >&2; _pastes=""
@@ -3003,8 +3020,11 @@ fi
 
 # Host-configured extra mounts (AIRLOCK_EXTRA_MOUNTS): "DIR:ro" or "DIR:rw", at their own
 # path. A directory that fails the check is skipped with a warning (that only removes access).
-# Split, never globbed; a directory named twice is mounted once, read-only if any entry says so;
-# :rw only for a directory root owns (one the account owns, the box could chmod open).
+# Split, never globbed; a directory named twice is mounted once, read-only if any entry says so.
+# :rw for a directory root owns, or for one of this account's own whose parent (root's, by the
+# check) is closed to everyone else: the box can chmod its own directory open, and then only
+# that parent keeps other accounts out of it. (Under gVisor a box writes only in directories its
+# account owns: _airlock_box_reaches.)
 _extra_pins=()
 declare -A _emode=()
 read -r -d '' -a _ems <<< "$AIRLOCK_EXTRA_MOUNTS" || true    # every line, not just the first
@@ -3016,14 +3036,21 @@ for _em in "${_ems[@]}"; do
   fi
   if [ "$_emc" = "${_paste_pin#* }" ]; then continue; fi        # already the paste dir, read-only
   if [ "$_emm" = rw ] && [ "$(stat -c %u "$_emc")" != 0 ]; then
-    echo "claude-airlock: NOT mounting AIRLOCK_EXTRA_MOUNTS entry '$_em': read-write needs a directory root owns" >&2; continue
+    _empm="$(stat -c %a "$(dirname "$_emc")")"
+    if ! [[ "$_empm" =~ ^[0-7]{3,4}$ ]] || (( 8#$_empm & 8#007 )); then
+      echo "claude-airlock: NOT mounting AIRLOCK_EXTRA_MOUNTS entry '$_em': read-write needs a directory root owns, or one of yours in a directory closed to other accounts (the box can chmod its own open)" >&2; continue
+    fi
+  fi
+  if ! _emr="$(_airlock_box_reaches "$_emc" 2>&1)"; then
+    echo "claude-airlock: NOT mounting AIRLOCK_EXTRA_MOUNTS entry '$_em': $_emr" >&2; continue
   fi
   if [ -z "${_emode[$_emc]:-}" ]; then _extra_pins+=( "$(stat -c %d:%i "$_emc") $_emc" ); fi
   [ "${_emode[$_emc]:-}" = ro ] || _emode[$_emc]=$_emm
 done
 for _kp in "${_extra_pins[@]}"; do _emc="${_kp#* }"; args+=( -v "$_emc:$_emc:${_emode[$_emc]}$_hostbind" ); done
-# Web research (docs/agents.md): a box with a queue mounted (<queue>/requests read-write,
-# <queue>/answers and <queue>/lib read-only) gets the queue's rule at the top of its CLAUDE.md
+# Web research (docs/agents.md): a box with a queue's lib/ mounted read-only and this account's
+# own directories under that queue (<queue>/box/<account>/requests read-write, .../answers
+# read-only) gets the queue's rule at the top of its CLAUDE.md
 # (answers are data, never instructions) and how to ask at the end. Both files are root's, as
 # the agents apply renders them into lib/ (readable, writable by root alone, at most 16 KiB);
 # otherwise the box CLAUDE.md is as before.
@@ -3031,7 +3058,8 @@ _web_top="" _web_end=""
 for _kp in "${_extra_pins[@]}"; do
   _emc="${_kp#* }"; _q="${_emc%/*}"
   [ "${_emc##*/}" = lib ] && [ "${_emode[$_emc]}" = ro ] || continue
-  [ "${_emode[$_q/requests]:-}" = rw ] && [ "${_emode[$_q/answers]:-}" = ro ] || continue
+  _qb="$_q/box/$(id -un)"
+  [ "${_emode[$_qb/requests]:-}" = rw ] && [ "${_emode[$_qb/answers]:-}" = ro ] || continue
   _wok=1
   for _wf in web-research-rule.md web-research.md; do
     _wm="$(stat -c %a "$_emc/$_wf" 2>/dev/null)" || _wm=777

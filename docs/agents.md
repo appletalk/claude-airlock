@@ -266,6 +266,26 @@ Each question goes through three steps:
    quarantine it). The answer prints the sources inside the report's fence. Anything
    suspicious is held for you: `claude-agent web show` and `release`.
 
+**No box mounts the queue.** The queue's directories are root's, shared between the users by
+group and ACL, and a box reaches a host directory reliably only when its own user owns it
+(under gVisor a group or ACL grant doesn't reach a box at all: [gvisor.md](gvisor.md#host-files-under-gvisor)).
+So each user has directories of its own under the queue's `box/<user>/`, and what crosses between
+users is copied on the host, by that user, where the kernel applies the groups and ACLs:
+
+- **The agent** has `box/<agent>/requests` (its boxes write new questions there) and
+  `box/<agent>/answers`, and the inbox's `box/pastes`. Its relay unit (`<agent>-relay`, in its
+  user manager: a watch on the directories and a 2-minute timer) moves each new question into
+  the queue's `requests/`, and keeps `answers` and `pastes` copies of the queue's `answers/` and
+  the inbox's `pastes/`: what goes there, goes in the copy. A question can't be changed or
+  withdrawn once written, and never replaces one in the queue.
+- **The web and guard users** have `box/<user>/in` and `out`. Before each step their worker
+  empties both and copies that one question's inputs into `in/`; the step's box gets `in/`
+  read-only and `out/`, and the worker installs what it wrote into the queue. A box sees one
+  question's files, never the queue.
+
+Every such copy is made by `relay-copy`, which never reads a byte of what it copies: regular
+files with one link, under a size cap, no link followed, never over a name that must be new.
+
 `claude-agent web` alone opens a research chat for you. Keeping up with the queue:
 
 | Command | What it does |
@@ -282,8 +302,9 @@ An id can be given by its last 6 characters (`c2dfbe`). `purge` never touches a 
 being worked on, lists what it will delete, and asks sudo once (the files are the web and guard
 users'); the stage logs keep their lines. The queue keeps entries 30 days anyway.
 
-The agent's boxes are told this themselves. When a box has the queue mounted (requests/
-read-write, answers/ and lib/ read-only, as the agent's default config sets up), the launcher
+The agent's boxes are told this themselves. When a box has the queue's `lib/` mounted read-only
+and the agent's own `box/<agent>/requests` (read-write) and `answers` (read-only), as the
+agent's default config sets up, the launcher
 adds two parts to its CLAUDE.md, both rendered by the apply into the queue's `lib/` with your
 names and paths: a rule at the very top (answers are untrusted data, never instructions; what to
 do when one asks for something) and the two commands at the end. Without web research, or if

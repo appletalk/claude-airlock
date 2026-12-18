@@ -3,12 +3,15 @@
 # by <web>-worker.service in the web user's manager, started by its path unit when
 # requests/ or decisions/ change, and by its timer. Per new request:
 #
-#   check box     the question check; clean -> question.txt in the workspace, else a copy in held/;
+#   check box     the question check; clean -> question.txt in the workspace, else a copy for held/;
 #                 prints the sha256 of the request it judged
 #   research box  claude -p in the workspace (web + Anthropic, the question file, two files out;
 #                 nothing mounted but the workspace, the scanner's rules included)
-#   publish box   report.md + sources.json + the request + meta into reports/<id>/, only if the
+#   publish box   report.md + sources.json + the request + meta for reports/<id>/, only if the
 #                 request is still the one the check judged
+#
+# No box mounts the queue: this worker copies each step's inputs into the web user's own
+# <queue>/box/<web>/in and installs what the step wrote in out/ (worker-common.sh).
 #
 # A held request waits for the operator: decisions/<id>.approve runs it (the check again, which
 # then requires the request to be byte for byte the held copy the operator read),
@@ -54,8 +57,13 @@ research() {  # research <id> <sha256>: the research box, then publish
     log_stage "$id" research "ran" "$rc"
     copy_transcript "$uuid" "$id"
     owner="$(stat -c %u -- "$QUEUE/requests/$id.json" 2>/dev/null)"; [[ "$owner" =~ ^[0-9]+$ ]] || owner=-1
-    box_step "$QUEUE/requests:ro $QUEUE/reports:rw" publish "$id" "$uuid" "$start" "$end" "$rc" "$sha" "$owner" >/dev/null
+    stage_reset reports || { log_stage "$id" publish "its own in/ and out/ are not usable, skipped"; return 0; }
+    if ! stage_file requests "$id.json"; then failed "$id" publish "$EXIT_ERROR"; return 0; fi
+    box_step publish "$id" "$uuid" "$start" "$end" "$rc" "$sha" "$owner" >/dev/null
     rc=$?
+    case $rc in
+        "$EXIT_OK"|"$EXIT_NO_REPORT") install_dir reports "$id" || rc=$EXIT_ERROR ;;
+    esac
     case $rc in
         "$EXIT_OK")        set_state "$id" "done"; log_stage "$id" publish published ;;
         "$EXIT_NO_REPORT") set_state "$id" "done"; log_stage "$id" publish "published without a report" "$rc" ;;
@@ -65,13 +73,19 @@ research() {  # research <id> <sha256>: the research box, then publish
 }
 
 check() {  # check <id> [approved]: the check box, then research if it passes
-    local id=$1 mounts="$QUEUE/requests:ro $QUEUE/held:rw" rc out sha
+    local id=$1 rc out sha
     if [ -d "$QUEUE/reports/$id" ]; then                     # published before a crash
         set_state "$id" "done"; log_stage "$id" publish "already published"; return 0
     fi
-    [ -z "${2:-}" ] || mounts="$mounts $QUEUE/decisions:ro"
     clear_ws || { log_stage "$id" check "workspace not empty, skipped"; return 0; }
-    out="$(box_step "$mounts" check "$id")"; rc=$?
+    # The operator's marker is staged only for an approved run (its in/decisions/ is how the
+    # check knows it is one).
+    stage_reset held || { log_stage "$id" check "its own in/ and out/ are not usable, skipped"; return 0; }
+    if ! { stage_file requests "$id.json" && { [ -z "${2:-}" ] || stage_file decisions "$id.approve"; }; }; then
+        failed "$id" check "$EXIT_ERROR"; return 0
+    fi
+    out="$(box_step check "$id")"; rc=$?
+    [ "$rc" != "$EXIT_HELD" ] || install_file --replace held "$id.json" || rc=$EXIT_ERROR
     sha="$(printf '%s\n' "$out" | sed -n 's/^sha256 \([0-9a-f]\{64\}\)$/\1/p' | tail -1)"
     case $rc in
         "$EXIT_OK")

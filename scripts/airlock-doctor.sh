@@ -225,6 +225,19 @@ case "$RUNTIME" in
       0|1) ok "kernel.yama.ptrace_scope is ${_ps:-0} (gVisor with directfs off can trace its own stubs)" ;;
       *) bad "kernel.yama.ptrace_scope is $_ps: gVisor with directfs off needs 1 under rootless podman (docs/gvisor.md)"; _rok=0 ;;
     esac
+    # What the host config hands every box from outside the account: under gVisor a box reaches a
+    # directory only if the account owns it (owner and group) or everyone may read it; a group or
+    # ACL grant doesn't reach it (docs/gvisor.md), and the launcher leaves such a mount out.
+    _hd=()
+    [ -z "${AIRLOCK_PASTE_DIR:-}" ] || _hd+=( "$AIRLOCK_PASTE_DIR" )
+    read -r -d '' -a _hx <<< "${AIRLOCK_EXTRA_MOUNTS:-}" || true
+    for _h in "${_hx[@]}"; do _hd+=( "${_h%:*}" ); done
+    for _h in "${_hd[@]}"; do
+      [ -d "$_h" ] || continue
+      if [ "$(stat -c %u:%g "$_h")" = "$(id -u):$(id -g)" ]; then ok "$_h is this account's own: a box under gVisor reaches it"
+      elif [ -n "$(find "$_h" -maxdepth 0 -perm -005 2>/dev/null)" ]; then ok "$_h is readable by all: a box under gVisor reaches it"
+      else bad "$_h is another account's and not readable by all: a box under gVisor can't open it, and the launcher leaves it out (keep a copy of your own: docs/gvisor.md)"; fi
+    done
     if [ "$_rok" = 1 ]; then
       # Three things the box has to show, each on a line of its own: gVisor's kernel, not the
       # host's; the seccomp profile in force inside gVisor (oci-seccomp: unshare gets the profile's

@@ -63,8 +63,15 @@ Each entry must be:
 - below directories that are all root's and writable by root alone;
 - free of hard-linked files and mount points.
 
-`:rw` needs a directory root owns (in one the account owns, the box could open the mode
-up). A directory named twice is mounted once, read-only if either entry says so.
+`:rw` needs a directory root owns, or one the account owns whose parent directory is closed
+to every other account (no access for "other"): the box can open the mode of its own
+directory up, and then only that parent keeps others out. A directory named twice is mounted
+once, read-only if either entry says so.
+
+Under gVisor (`AIRLOCK_RUNTIME=runsc`) a box reaches only directories that are the account's
+own (owner and group) or that everyone may read; a group or ACL grant doesn't reach it
+([gvisor.md](gvisor.md#host-files-under-gvisor)). An entry that is neither is left out with a
+warning: hand such files over as a copy the account owns.
 
 Entries are checked, pinned, and checked again just before the launch (a swap stops it).
 An entry that fails is skipped with a warning.

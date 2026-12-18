@@ -307,9 +307,9 @@ EOF
         echo "After=${slices# }"
     }
     case "$r" in
-        agent) rw="${QUEUE:+-$QUEUE/requests}" ;;
-        web) rw="-$QUEUE/held -$QUEUE/reports -$QUEUE/log/$u" ;;
-        guard) rw="-$QUEUE/answers -$QUEUE/quarantine -$QUEUE/log/$u" ;;
+        agent) rw="-$INBOX/box/pastes${QUEUE:+ -$QUEUE/requests -$QUEUE/box/$u}" ;;
+        web) rw="-$QUEUE/held -$QUEUE/reports -$QUEUE/log/$u -$QUEUE/box/$u" ;;
+        guard) rw="-$QUEUE/answers -$QUEUE/quarantine -$QUEUE/log/$u -$QUEUE/box/$u" ;;
     esac
     cat <<EOF
 
@@ -470,6 +470,12 @@ render_inbox_tmpfiles() {
 d $INBOX          0755 root  root -
 D $INBOX/pastes   2750 $OPERATOR ${UID_OF[agent]} 1d
 D $INBOX/airlock  2750 $OPERATOR ${UID_OF[agent]} 1d
+# What $AGENT's boxes mount instead of pastes/: its own copy, kept the same by its relay unit
+# ($AGENT-relay, in its user manager). A box reaches a host directory reliably only when its
+# user owns it (under gVisor a group grant doesn't reach a box). The directory above is root's
+# and closed to others, so nothing the box does to its own directory opens it to anyone.
+d $INBOX/box        0750 root ${UID_OF[agent]} -
+D $INBOX/box/pastes 0700 ${UID_OF[agent]} ${UID_OF[agent]} -
 EOF
     # The ACL is always replaced, so readers taken out of agents.conf lose their entries.
     local r a="" d=""
@@ -510,8 +516,23 @@ $QUEUE/log/$GUARD 3770 $qg user:$qo:r-x default:user:$qo:r--
 $QUEUE/log/$GUARD/transcripts 2770 $qg user:$qo:r-x default:user:$qo:r--
 EOF
 }
+# What the boxes mount instead of the queue: path mode owner group, by number. Each user's own
+# directories under a root-owned <queue>/box/<user> that is closed to others (so nothing a box
+# does to its own directory opens it to anyone): the agent's requests/ (its boxes write new
+# questions there) and answers/ (a copy of the queue's), which its relay unit moves and mirrors;
+# the web and guard users' in/ and out/, which their workers fill and empty around every step.
+box_dirs() {
+    local r u id
+    echo "$QUEUE/box 0755 0 0"
+    for r in agent web guard; do
+        u=${NAME[$r]} id=${UID_OF[$r]}
+        echo "$QUEUE/box/$u 0750 0 $id"
+        if [ "$r" = agent ]; then echo "$QUEUE/box/$u/requests 0700 $id $id"; echo "$QUEUE/box/$u/answers 0700 $id $id"
+        else echo "$QUEUE/box/$u/in 0700 $id $id"; echo "$QUEUE/box/$u/out 0700 $id $id"; fi
+    done
+}
 render_queue_tmpfiles() {
-    local p m g acl e age
+    local p m g acl e age o
     cat <<EOF
 # Rendered by airlock-agents-apply: $QUEUE, $WEB's queue. Every dir is root's, so no writer can
 # chmod it, change its ACL or swap it; access is by group (setgid, so files keep it) and ACL,
@@ -535,6 +556,13 @@ EOF
         done
         printf 'a %-40s -    -    -     -   %s%s\n' "$p" "$mask" "$out"
     done < <(queue_dirs)
+    cat <<EOF
+# No box mounts the dirs above. A box reaches a host directory reliably only when its user owns
+# it (under gVisor a group or ACL grant doesn't reach a box), so each user has its own
+# directories here, and what crosses between users is copied on the host by that user's worker
+# or relay unit, where the groups and ACLs above do apply.
+EOF
+    while read -r p m o g; do printf 'd %-40s %s %s %s -\n' "$p" "$m" "${o/#0/root}" "${g/#0/root}"; done < <(box_dirs)
 }
 
 render_nft() {
@@ -651,18 +679,18 @@ TimeoutStopSec=90
 RuntimeMaxSec=12h
 EOF
 }
-render_worker() {  # render_worker <user> <what> <script> <watched dirs> <timeout> path|service|timer
-    local u=$1 what=$2
+render_worker() {  # render_worker <user> <what> <script> <watched dirs> <timeout> path|service|timer [<unit suffix> [<timer period>]]
+    local u=$1 what=$2 k=${7:-worker} every=${8:-10min}
     case "$6" in
         path) cat <<EOF
-# Rendered by airlock-agents-apply: starts $u-worker.service when the queue dirs it reads change.
+# Rendered by airlock-agents-apply: starts $u-$k.service when the dirs it reads change.
 [Unit]
-Description=$u: $what (queue watch)
+Description=$u: $what (watch)
 ConditionUser=$u
 
 [Path]
-$(for d in $4; do echo "PathChanged=$QUEUE/$d"; done)
-Unit=$u-worker.service
+$(for d in $4; do echo "PathChanged=$d"; done)
+Unit=$u-$k.service
 
 [Install]
 WantedBy=default.target
@@ -670,34 +698,34 @@ EOF
         ;;
         service) cat <<EOF
 # Rendered by airlock-agents-apply: $u: $what. Runs in $u's user manager only; started by
-# $u-worker.path and .timer.
+# $u-$k.path and .timer.
 [Unit]
 Description=$u: $what
 ConditionUser=$u
-# A burst of queue changes (many questions at once) starts it many times; each start drains the
-# queue and is cheap when nothing is left. A start limit would fail it, and the watch with it.
+# A burst of changes (many questions at once) starts it many times; each start takes all there
+# is and is cheap when nothing is left. A start limit would fail it, and the watch with it.
 StartLimitIntervalSec=0
 
 [Service]
 Type=oneshot
-# The watch back up if anything failed it: every timer run heals it within 10 minutes.
-ExecStartPre=-/usr/bin/systemctl --user reset-failed $u-worker.path
-ExecStartPre=-/usr/bin/systemctl --user --no-block start $u-worker.path
+# The watch back up if anything failed it: every timer run heals it within $every.
+ExecStartPre=-/usr/bin/systemctl --user reset-failed $u-$k.path
+ExecStartPre=-/usr/bin/systemctl --user --no-block start $u-$k.path
 ExecStart=$LIBDIR/$3
 TimeoutStartSec=$5
 Nice=10
 EOF
         ;;
         timer) cat <<EOF
-# Rendered by airlock-agents-apply: the backstop for $u-worker.path: a missed change, a retry, a
-# decision made while it ran.
+# Rendered by airlock-agents-apply: the backstop for $u-$k.path: a missed change, a retry, a
+# change made while it ran.
 [Unit]
 Description=$u: $what (periodic)
 ConditionUser=$u
 
 [Timer]
 OnStartupSec=2min
-OnUnitInactiveSec=10min
+OnUnitInactiveSec=$every
 
 [Install]
 WantedBy=timers.target
@@ -1497,6 +1525,7 @@ file_list() {
     fi
     [ -n "${EXTERNAL[profile]:-}" ] || echo "/etc/profile.d/airlock-agents.sh 0644"
     echo "/etc/systemd/user/$AGENT-session@.service 0644"
+    for k in path service timer; do echo "/etc/systemd/user/$AGENT-relay.$k 0644"; done
     for r in "${ROLES[@]}"; do
         u=${NAME[$r]}
         echo "/etc/systemd/system/user@${UID_OF[$r]}.service.d/10-airlock-agents.conf 0644"
@@ -1534,8 +1563,10 @@ render_file() {  # render_file <dest path>
         /etc/profile.d/airlock-agents.sh) render_profile ;;
         "/etc/systemd/user/$AGENT-session@.service") render_session_unit ;;
         "/etc/systemd/user/$WEB-session@.service") render_web_session_unit ;;
-        "/etc/systemd/user/$WEB-worker."*) render_worker "$WEB" "research the queued questions" web-worker "requests decisions" 6h "${p##*.}" ;;
-        "/etc/systemd/user/$GUARD-worker."*) render_worker "$GUARD" "gate $WEB's reports" guard-worker "reports decisions" 2h "${p##*.}" ;;
+        "/etc/systemd/user/$AGENT-relay."*) render_worker "$AGENT" "hand its boxes the pastes${QUEUE:+ and answers, and the queue their questions}" agent-relay \
+            "$INBOX/pastes${QUEUE:+ $QUEUE/answers $QUEUE/box/$AGENT/requests}" 5min "${p##*.}" relay 2min ;;
+        "/etc/systemd/user/$WEB-worker."*) render_worker "$WEB" "research the queued questions" web-worker "$QUEUE/requests $QUEUE/decisions" 6h "${p##*.}" ;;
+        "/etc/systemd/user/$GUARD-worker."*) render_worker "$GUARD" "gate $WEB's reports" guard-worker "$QUEUE/reports $QUEUE/decisions" 2h "${p##*.}" ;;
         /etc/systemd/system/user@*.service.d/*) r=$(role_by_uid "${p#/etc/systemd/system/user@}"); render_manager "$r" ;;
         /etc/systemd/system/user-*.slice.d/*) r=$(role_by_uid "${p#/etc/systemd/system/user-}"); render_slice "$r" ;;
         /etc/systemd/system/*.mount) for r in "${ROLES[@]}"; do if [ "$p" = "/etc/systemd/system/$(mount_unit "/home/${NAME[$r]}")" ]; then render_mount "$r"; fi; done ;;
@@ -1820,8 +1851,14 @@ for r in "${ROLES[@]}"; do
     [ "$have_b" = "$want_b" ] || pause "/var/lib/${NAME[$r]}/home.img is $((have_b / 1024 / 1024 / 1024))G, agents.conf says ${SIZE[$r]}: grow the image (docs/agents.md) or set the size it has"
 done
 # The agent's own config must mount the queue when there is web research.
-if [ "$WEB_ON" = 1 ] && [ -f "$ROOT$ETC/$AGENT.conf" ] && ! grep -q "^AIRLOCK_EXTRA_MOUNTS=.*$QUEUE/requests:rw" "$ROOT$ETC/$AGENT.conf"; then
-    pause "$ETC/$AGENT.conf doesn't mount the queue, so $AGENT can't ask: add AIRLOCK_EXTRA_MOUNTS=\"$QUEUE/requests:rw $QUEUE/answers:ro $QUEUE/lib:ro\""
+# (Its boxes mount its own directories under the queue's box/, never the queue: its relay unit
+# moves and mirrors between the two.)
+if [ "$WEB_ON" = 1 ] && [ -f "$ROOT$ETC/$AGENT.conf" ] && ! grep -q "^AIRLOCK_EXTRA_MOUNTS=.*$QUEUE/box/$AGENT/requests:rw" "$ROOT$ETC/$AGENT.conf"; then
+    pause "$ETC/$AGENT.conf doesn't mount $AGENT's queue directories, so $AGENT can't ask: set AIRLOCK_EXTRA_MOUNTS=\"$QUEUE/box/$AGENT/requests:rw $QUEUE/box/$AGENT/answers:ro $QUEUE/lib:ro\" (and no $QUEUE/requests or $QUEUE/answers: a box no longer mounts those)"
+fi
+# And the copy of the pastes that is its own, not the operator's drop dir.
+if [ -f "$ROOT$ETC/$AGENT.conf" ] && grep -Eq "^AIRLOCK_PASTE_DIR=[\"']?$INBOX/pastes/?[\"']?[[:space:]]*(#.*)?\$" "$ROOT$ETC/$AGENT.conf"; then
+    pause "$ETC/$AGENT.conf has AIRLOCK_PASTE_DIR=$INBOX/pastes, which $AGENT's boxes no longer mount: set AIRLOCK_PASTE_DIR=$INBOX/box/pastes ($AGENT's own copy, kept by its relay unit)"
 fi
 
 # Files it would write must be its own: rendered by it before (in its manifest), or carrying its
@@ -2216,7 +2253,7 @@ has_defaults() { [[ " $* " == *" default:"* ]] && echo 1 || echo 0; }
 gid_of() { case "$1" in root) echo 0 ;; "$OPERATOR") echo "$OP_GID" ;; *) echo "$1" ;; esac; }
 
 # The drop box: the operator writes, the agent reads, never writes.
-inbox_acl="default:group::r-x" inbox_what="$INBOX root 0755, pastes/ and airlock/ $OPERATOR:$AGENT 2750"
+inbox_acl="default:group::r-x" inbox_what="$INBOX root 0755, pastes/ and airlock/ $OPERATOR:$AGENT 2750, box/pastes $AGENT's own"
 [ -z "$(bundle_readers)" ] || inbox_what="$inbox_what, airlock/ readable by $(for r in $(bundle_readers); do printf '%s ' "${NAME[$r]}"; done | sed 's/ $//; s/ / and /g')"
 if [ -n "$(bundle_readers)" ]; then
     inbox_acl="" inbox_def=""
@@ -2227,6 +2264,8 @@ fi
 if [ "$(stat -c %u:%g:%a "$ROOT$INBOX" 2>/dev/null)" = "0:0:755" ] \
         && [ "$(stat -c %u:%g:%a "$ROOT$INBOX/pastes" 2>/dev/null)" = "$OP_UID:${UID_OF[agent]}:2750" ] \
         && [ "$(stat -c %u:%g:%a "$ROOT$INBOX/airlock" 2>/dev/null)" = "$OP_UID:${UID_OF[agent]}:2750" ] \
+        && [ "$(stat -c %u:%g:%a "$ROOT$INBOX/box" 2>/dev/null)" = "0:${UID_OF[agent]}:750" ] \
+        && [[ "$(stat -c %u:%g:%a "$ROOT$INBOX/box/pastes" 2>/dev/null)" == "${UID_OF[agent]}:${UID_OF[agent]}":* ]] \
         && [ "$(acl_named "$ROOT$INBOX/pastes" 1)" = "" ] \
         && [ "$(acl_named "$ROOT$INBOX/airlock" 1)" = "$(acl_want 2750 $inbox_acl)" ]; then
     ok "$inbox_what"
@@ -2245,8 +2284,19 @@ if [ "$WEB_ON" = 1 ]; then
             [ "$confirm" = 1 ] || echo "     $p: $(stat -c %U:%G:%a "$ROOT$p" 2>/dev/null || echo missing), not root:$g:$m with its ACL"
         fi
     done < <(queue_dirs)
-    if [ "$queue_ok" = 1 ]; then ok "$QUEUE: every dir root's, groups, modes and ACLs as listed"
-    else step "$QUEUE: every dir root's, groups, modes and ACLs as listed" systemd-tmpfiles --create /etc/tmpfiles.d/airlock-agents-queue.conf; fi
+    # The users' own directories under box/: a box has some of them read-write and may change
+    # their modes, which the worker or the relay puts back before each use; so only the owner
+    # counts for those here, and the root-owned dirs above them are exact.
+    while read -r p m o g; do
+        have="$(stat -c %u:%g:%a "$ROOT$p" 2>/dev/null)" || have=""
+        if [ "$o" = 0 ]; then want="0:$g:${m#0}"; else want="$o:$g"; have="${have%:*}"; fi
+        if [ "$have" != "$want" ]; then
+            queue_ok=0
+            [ "$confirm" = 1 ] || echo "     $p: ${have:-missing}, not $want"
+        fi
+    done < <(box_dirs)
+    if [ "$queue_ok" = 1 ]; then ok "$QUEUE: every dir root's, groups, modes and ACLs as listed; each user's own dirs under box/"
+    else step "$QUEUE: every dir root's, groups, modes and ACLs as listed; each user's own dirs under box/" systemd-tmpfiles --create /etc/tmpfiles.d/airlock-agents-queue.conf; fi
 
     workers_ok=1
     for l in default.target.wants/$WEB-worker.path timers.target.wants/$WEB-worker.timer default.target.wants/$GUARD-worker.path timers.target.wants/$GUARD-worker.timer; do
@@ -2256,6 +2306,14 @@ if [ "$WEB_ON" = 1 ]; then
     else step "enable $WEB's and $GUARD's worker path and timer units (systemctl --global)" \
         systemctl --global enable "$WEB-worker.path" "$WEB-worker.timer" "$GUARD-worker.path" "$GUARD-worker.timer"; fi
 fi
+
+# The agent's relay (pastes, and with web research its questions and answers): a watch and a timer.
+relay_ok=1
+for l in default.target.wants/$AGENT-relay.path timers.target.wants/$AGENT-relay.timer; do
+    [ "$(readlink "$ROOT/etc/systemd/user/$l" 2>/dev/null)" = "/etc/systemd/user/${l#*/}" ] || relay_ok=0
+done
+if [ "$relay_ok" = 1 ]; then ok "$AGENT's relay path and timer units enabled (global, ConditionUser)"
+else step "enable $AGENT's relay path and timer units (systemctl --global)" systemctl --global enable "$AGENT-relay.path" "$AGENT-relay.timer"; fi
 
 # The auditor's reports: the operator's alone, 0700, in root's /srv/<auditor>.
 if [ -n "$AUDITOR" ]; then
@@ -2334,19 +2392,19 @@ fi
 
 # The web and guard workers start on their queue watch (a path unit). One that failed (a start
 # limit, an inotify error) leaves only the 10-minute timer: put it back, or say so.
-if [ "$WEB_ON" = 1 ]; then
-    for r in web guard; do
-        u=${NAME[$r]} id=${UID_OF[$r]}
-        systemctl is-active --quiet "user@$id.service" 2>/dev/null || continue
-        for unit in "$u-worker.path" "$u-worker.timer"; do
-            if systemctl --user -M "$u@" is-active --quiet "$unit" 2>/dev/null; then ok "$u: $unit active"
-            else step "reset and start $u's $unit (it isn't running: questions would wait for the timer, or forever)" \
-                sh -c 'systemctl --user -M "$1@" reset-failed "$2" 2>/dev/null; systemctl --user -M "$1@" start "$2"' _ "$u" "$unit" \
-                || echo "WARN: $u's $unit did not start (after a unit change, $COMMAND reload first)" >&2
-            fi
-        done
+# The agent's relay the same way: without its watch a paste or an answer waits for the timer.
+watched=(agent); [ "$WEB_ON" = 0 ] || watched+=(web guard)
+for r in "${watched[@]}"; do
+    u=${NAME[$r]} id=${UID_OF[$r]} k=worker; [ "$r" != agent ] || k=relay
+    systemctl is-active --quiet "user@$id.service" 2>/dev/null || continue
+    for unit in "$u-$k.path" "$u-$k.timer"; do
+        if systemctl --user -M "$u@" is-active --quiet "$unit" 2>/dev/null; then ok "$u: $unit active"
+        else step "reset and start $u's $unit (it isn't running: questions, answers or pastes would wait for the timer, or forever)" \
+            sh -c 'systemctl --user -M "$1@" reset-failed "$2" 2>/dev/null; systemctl --user -M "$1@" start "$2"' _ "$u" "$unit" \
+            || echo "WARN: $u's $unit did not start (after a unit change, $COMMAND reload first)" >&2
+        fi
     done
-fi
+done
 # Asked live on every run, so the reminder lasts until the reload is done: a running manager
 # still holds the units it read before an apply rewrote them, and a session started or restarted
 # there runs the old one.

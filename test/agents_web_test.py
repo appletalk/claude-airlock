@@ -120,6 +120,13 @@ class Tree(unittest.TestCase):
         self.ws = os.path.join(self.t, "ws")
         os.mkdir(self.ws)
         ow.QUEUE = self.q
+        # One tree for the step's inputs and outputs, laid out as the queue is: the worker's
+        # staging (in/ and out/ of the user's own box directory, the reader's verdict under
+        # in/log/) is test/agents-web.bats's subject, the steps' logic is this file's.
+        self._paths = (ow.staged, ow.out)
+        ow.staged = lambda *p: os.path.join(self.q, *(("log", "agent-guard") if p == ("log",) else p))
+        ow.out = lambda *p: os.path.join(self.q, *p)
+        self.addCleanup(lambda: (setattr(ow, "staged", self._paths[0]), setattr(ow, "out", self._paths[1])))
         self.cwd = os.getcwd()
         os.chdir(self.ws)
 
@@ -399,13 +406,16 @@ class Publish(Tree):
         self.assertEqual(sorted(os.listdir(d)), ["meta.json", "request.json"])
         self.assertEqual(len(json.loads(rd(os.path.join(d, "meta.json")))["problems"]), 2)
 
-    def test_twice_is_done_and_bad_meta_refused(self):
+    def test_never_over_a_published_report_and_bad_meta_refused(self):
+        # (That an id is published once is the worker's to know, and its install never replaces:
+        # test/agents-web.bats. Here: the step itself never writes over a report either.)
         self.request()
         self.write_ws("report.md", "x")
         self.assertEqual(ow.step_publish(RID, UUID, "1", "2", "0", self.sha(), "1100"), ow.EXIT_OK)
         before = sorted(os.listdir(os.path.join(self.q, "reports", RID)))
         self.write_ws("report.md", "a different report")
-        self.assertEqual(ow.step_publish(RID, UUID, "1", "2", "0", self.sha(), "1100"), ow.EXIT_OK)
+        with self.assertRaises(ow.Refused):
+            ow.step_publish(RID, UUID, "1", "2", "0", self.sha(), "1100")
         self.assertEqual(rd(os.path.join(self.q, "reports", RID, "report.md")), "x")
         self.assertEqual(sorted(os.listdir(os.path.join(self.q, "reports", RID))), before)
         for bad in (("not-a-uuid", self.sha(), "1100"), (UUID, "abc", "1100"), (UUID, self.sha(), "x")):
@@ -518,12 +528,7 @@ class ScanRelease(Tree):
         self.assertIn(f"END OF UNTRUSTED REPORT {fence}", a)
         self.assertLess(a.index(f"UNTRUSTED REPORT {fence}"), a.index("proxy_buffering"))
         self.assertEqual(os.listdir(os.path.join(self.q, "quarantine")), [])
-        # gated once: a re-run never rewrites the answer
-        with open(os.path.join(self.q, "answers", RID + ".md"), "w") as f:
-            f.write("first")
-        self.verdict({"verdict": "quarantine", "reasons": []})
-        self.assertEqual(ow.step_release(RID), ow.EXIT_OK)
-        self.assertEqual(rd(os.path.join(self.q, "answers", RID + ".md")), "first")
+        # (Gated once, a re-run never rewriting the answer, is the worker's: test/agents-web.bats.)
 
     def test_the_question_is_the_agent_s_request_and_reaches_the_reader(self):
         self.publish(CLEAN_REPORTS[2])

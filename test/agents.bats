@@ -111,6 +111,10 @@ load agents-helper
     grep -qE '^d /srv/agent-inbox +0755 root +root ' "$f"
     grep -qE '^D /srv/agent-inbox/pastes +2750 alice 1100 1d$' "$f"
     grep -qE '^D /srv/agent-inbox/airlock +2750 alice 1100 1d$' "$f"
+    # the agent's own copy of the pastes, which its boxes mount: its alone, under a root-owned dir
+    # closed to others; emptied at boot (the relay fills it again from pastes/)
+    grep -qE '^d /srv/agent-inbox/box +0750 root 1100 -$' "$f"
+    grep -qE '^D /srv/agent-inbox/box/pastes +0700 1100 1100 -$' "$f"
 }
 
 @test "provision rejects a bad size and unknown arguments" {
@@ -160,7 +164,7 @@ octl_call() {  # the systemctl arguments octl sent, from the log
     if grep -q -- "-M agent@" "$LOG"; then echo "should not match (line 247)"; return 1; fi                       # never systemctl -M (needs manage-units)
 }
 
-@test "agent reload: every agent's manager reloads, agent-web's and agent-guard's workers start; an agent not provisioned is skipped" {
+@test "agent reload: every agent's manager reloads, agent's relay and agent-web's and agent-guard's workers start; an agent not provisioned is skipped" {
     op_stubs
     echo "agent-web:x:1101:1101::/home/agent-web:/bin/bash" >> "$PASSWD"
     run "$O" reload
@@ -169,7 +173,8 @@ octl_call() {  # the systemctl arguments octl sent, from the log
         grep -E "machinectl shell -q .* $u@ .*daemon-reload" "$LOG" >/dev/null || { echo "no reload for $u"; return 1; }
     done
     grep -E "machinectl shell -q .* agent-web@ .*start agent-web-worker.path agent-web-worker.timer" "$LOG" >/dev/null
-    if grep -qE " agent@ .*start " "$LOG"; then echo "started units in agent's manager"; return 1; fi
+    grep -E "machinectl shell -q .* agent@ .*start agent-relay.path agent-relay.timer" "$LOG" >/dev/null
+    if grep -E " agent@ .*start " "$LOG" | grep -v "start agent-relay.path agent-relay.timer"; then echo "started other units in agent's manager"; return 1; fi
     if grep -q "agent-guard@" "$LOG"; then echo "agent-guard isn't provisioned"; return 1; fi
 }
 
@@ -600,9 +605,20 @@ E
     [ "$status" -ne 0 ] && [[ "$output" == *"the reload failed"* ]] && ! octl_call | grep -q '^enable' || { echo "$output"; return 1; }
 }
 
-@test "apply enables the queue workers' path and timer units globally, and says so once they are" {
+@test "apply enables the queue workers' and the relay's path and timer units globally, and says so once they are" {
     run "$P" --confirm
     grep -qx 'systemctl --global enable agent-web-worker.path agent-web-worker.timer agent-guard-worker.path agent-guard-worker.timer' "$LOG"
+    grep -qx 'systemctl --global enable agent-relay.path agent-relay.timer' "$LOG"
+    for k in service path timer; do grep -qx "ConditionUser=agent" "$RENDER/etc/systemd/user/agent-relay.$k" || { echo "agent-relay.$k: no ConditionUser"; return 1; }; done
+    grep -qx "ExecStart=/usr/local/lib/airlock-agents/agent-relay" "$RENDER/etc/systemd/user/agent-relay.service"
+    [ -x "$REPO/agents/lib/agent-relay" ]
+    # the relay watches what others hand the agent and what its boxes write, never what it writes itself
+    [ "$(grep '^PathChanged=' "$RENDER/etc/systemd/user/agent-relay.path" | sort | tr '\n' ' ')" = "PathChanged=/srv/agent-inbox/pastes PathChanged=/srv/agent-web/answers PathChanged=/srv/agent-web/box/agent/requests " ]
+    grep -qx 'Unit=agent-relay.service' "$RENDER/etc/systemd/user/agent-relay.path"
+    grep -qx 'OnUnitInactiveSec=2min' "$RENDER/etc/systemd/user/agent-relay.timer"
+    # the workers' watches are unchanged
+    [ "$(grep '^PathChanged=' "$RENDER/etc/systemd/user/agent-web-worker.path" | sort | tr '\n' ' ')" = "PathChanged=/srv/agent-web/decisions PathChanged=/srv/agent-web/requests " ]
+    grep -qx 'OnUnitInactiveSec=10min' "$RENDER/etc/systemd/user/agent-web-worker.timer"
     for u in agent-web agent-guard; do
         for k in service path timer; do
             grep -qx "ConditionUser=$u" "$RENDER/etc/systemd/user/$u-worker.$k" || { echo "$u-worker.$k: no ConditionUser"; return 1; }
@@ -842,7 +858,7 @@ S
     grep -qx 'ProtectSystem=strict' "$d"
     c="$UC/agent.conf"
     grep -qx 'AIRLOCK_EGRESS_PROXY=/run/airlock-envoy/agent/agent-anthropic.sock' "$c"
-    grep -qx 'AIRLOCK_PASTE_DIR=/srv/agent-inbox/pastes' "$c"
+    grep -qx 'AIRLOCK_PASTE_DIR=/srv/agent-inbox/box/pastes' "$c"     # its own copy, never alice's drop dir
     grep -qx 'AIRLOCK_SHARE_BASE=/home/agent/development' "$c"
     grep -qx '# AIRLOCK_GIT_NAME=' "$c"                          # the site's to fill in
     grep -qx '# AIRLOCK_GIT_EMAIL=' "$c"
@@ -949,7 +965,8 @@ S
     fake_queue_state
     run "$P" --check
     [[ "$output" == *"ok   /srv/agent-web: every dir root's, groups, modes and ACLs as listed"* ]] || { echo "$output"; return 1; }
-    [[ "$output" == *"ok   /srv/agent-inbox root 0755, pastes/ and airlock/ alice:agent 2750, airlock/ readable by agent-web and agent-guard"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"ok   /srv/agent-inbox root 0755, pastes/ and airlock/ alice:agent 2750, box/pastes agent's own, airlock/ readable by agent-web and agent-guard"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"ok   /srv/agent-web: every dir root's, groups, modes and ACLs as listed; each user's own dirs under box/"* ]] || { echo "$output"; return 1; }
 }
 
 @test "the queue workers' units: enabled is ok, a missing link is a change provision makes (systemctl --global)" {
@@ -1001,9 +1018,12 @@ import sys
 users = {"agent": ("1100", "1100"), "agent-web": ("1101", "1101"), "agent-guard": ("1102", "1102"),
          "alice": ("1000", "alice"), "nobody": ("65534", "65534")}
 dirs = {}
+box = {}
 for line in open(sys.argv[1]):
     f = line.split()
     if not f or f[0].startswith("#"): continue
+    if f[0] == "d" and (f[1] + "/").startswith("/srv/agent-web/box/"):   # the users' own dirs: below
+        box[f[1]] = (int(f[2], 8), f[3], f[4]); continue
     if f[0] == "d": dirs[f[1]] = {"mode": int(f[2], 8), "group": f[4], "acl": {}, "dacl": {}}
     if f[0] == "a":
         for e in f[6].split(","):
@@ -1100,6 +1120,19 @@ for d in dirs:
     parent = d.rsplit("/", 1)[0]
     if parent in dirs and any("w" in (can(u, parent) or set()) for u in users) and not dirs[parent]["mode"] & 0o1000:
         bad.append(f"{parent} holds {d} but isn't sticky")
+# What the boxes mount: each user's own dirs (no group, no ACL: a box reaches only what its user
+# owns), each under a root-owned dir closed to everyone but that user, so a box that chmods its own
+# dir open opens it to nobody. No a line names them.
+B = "/srv/agent-web/box"
+want_box = {B: (0o755, "root", "root")}
+for u, (uid, _) in (("agent", users["agent"]), ("agent-web", users["agent-web"]), ("agent-guard", users["agent-guard"])):
+    want_box[f"{B}/{u}"] = (0o750, "root", uid)
+    for d in (("requests", "answers") if u == "agent" else ("in", "out")):
+        want_box[f"{B}/{u}/{d}"] = (0o700, uid, uid)
+if box != want_box: bad.append(f"box dirs: {box}, want {want_box}")
+for line in open(sys.argv[1]):
+    f = line.split()
+    if f and f[0] == "a" and (f[1] + "/").startswith(B + "/"): bad.append(f"an ACL on {f[1]}")
 print("\n".join(bad)); sys.exit(1 if bad else 0)
 PY
 }
@@ -1205,8 +1238,8 @@ S
         # writes only to its home, runtime dir and its own queue dirs (the ones the queue model gives it)
         rw="$(sed -n 's/^ReadWritePaths=//p' "$d" | tr ' ' '\n' | sed 's/^-//' | sort | tr '\n' ' ')"
         case $u in
-            agent-web)   want="/home/agent-web /run/user/1101 /srv/agent-web/held /srv/agent-web/log/agent-web /srv/agent-web/reports " ;;
-            agent-guard) want="/home/agent-guard /run/user/1102 /srv/agent-web/answers /srv/agent-web/log/agent-guard /srv/agent-web/quarantine " ;;
+            agent-web)   want="/home/agent-web /run/user/1101 /srv/agent-web/box/agent-web /srv/agent-web/held /srv/agent-web/log/agent-web /srv/agent-web/reports " ;;
+            agent-guard) want="/home/agent-guard /run/user/1102 /srv/agent-web/answers /srv/agent-web/box/agent-guard /srv/agent-web/log/agent-guard /srv/agent-web/quarantine " ;;
         esac
         [ "$rw" = "$want" ] || { echo "$u writes: $rw"; return 1; }
         grep -qx 'ProtectControlGroups=private' "$d"
@@ -1281,10 +1314,12 @@ S
     ' "$RENDER/etc/polkit-1/rules.d/50-airlock-agents.rules"
 }
 
-@test "agent-web.conf: owners root, records aged out after 30 days, ids by number except alice" {
+@test "agent-web.conf: owners root (but each user's own dirs under box/), records aged out after 30 days, ids by number except alice" {
     f="$RENDER/etc/tmpfiles.d/airlock-agents-queue.conf"
-    awk '$1 == "d" && $4 != "root" { print "owner not root: " $0; bad = 1 } END { exit bad }' "$f"
-    awk '$1 == "d" && $2 != "/srv/agent-web" && $2 != "/srv/agent-web/log" && $2 != "/srv/agent-web/lib" && $6 != "30d" { print "no 30d: " $0; bad = 1 } END { exit bad }' "$f"
+    awk '$1 == "d" && $4 != "root" && $2 !~ "^/srv/agent-web/box/[a-z-]+/[a-z]+$" { print "owner not root: " $0; bad = 1 } END { exit bad }' "$f"
+    awk '$1 == "d" && $2 != "/srv/agent-web" && $2 != "/srv/agent-web/log" && $2 != "/srv/agent-web/lib" && $2 !~ "^/srv/agent-web/box" && $6 != "30d" { print "no 30d: " $0; bad = 1 } END { exit bad }' "$f"
+    # the box dirs hold nothing of their own to age: copies and one step's files
+    awk '$1 == "d" && $2 ~ "^/srv/agent-web/box" && $6 != "-" { print "aged: " $0; bad = 1 } END { exit bad }' "$f"
     if grep -E '^[da] ' "$f" | grep -qE '(^| |,|:)(agent|agent-web|agent-guard)(:| )'; then echo "should not match (line 861)"; return 1; fi
 }
 
@@ -1334,7 +1369,7 @@ Environment=CONTAINERS_CONF_OVERRIDE=/usr/local/share/airlock-agents/containers.
 ProtectHome=tmpfs
 BindPaths=/home/agent /run/user/1100
 ProtectSystem=strict
-ReadWritePaths=/home/agent /run/user/1100 -/srv/agent-web/requests
+ReadWritePaths=/home/agent /run/user/1100 -/srv/agent-inbox/box/pastes -/srv/agent-web/requests -/srv/agent-web/box/agent
 InaccessiblePaths=-/var/lib/sss/pipes
 TemporaryFileSystem=/mnt:ro
 InaccessiblePaths=-/dev/dxg -/dev/vsock
@@ -1346,8 +1381,8 @@ SystemCallFilter=~io_uring_setup:ENOSYS io_uring_enter:ENOSYS io_uring_register:
 ProtectControlGroups=private
 Environment=AIRLOCK_CONFIG=/etc/claude-airlock/agents/agent.conf'
     [ "$(got "$d/user@1100.service.d/10-airlock-agents.conf")" = "$want1100" ] || { diff <(echo "$want1100") <(got "$d/user@1100.service.d/10-airlock-agents.conf"); return 1; }
-    for spec in agent-web:1101:"-/srv/agent-web/held -/srv/agent-web/reports -/srv/agent-web/log/agent-web":"-/sys/fs/cgroup/user.slice/user-1000.slice -/sys/fs/cgroup/user.slice/user-1100.slice -/sys/fs/cgroup/user.slice/user-1102.slice -/sys/fs/cgroup/system.slice":"user-1100.slice user-1102.slice" \
-                agent-guard:1102:"-/srv/agent-web/answers -/srv/agent-web/quarantine -/srv/agent-web/log/agent-guard":"-/sys/fs/cgroup/user.slice/user-1000.slice -/sys/fs/cgroup/user.slice/user-1100.slice -/sys/fs/cgroup/user.slice/user-1101.slice -/sys/fs/cgroup/system.slice":"user-1100.slice user-1101.slice"; do
+    for spec in agent-web:1101:"-/srv/agent-web/held -/srv/agent-web/reports -/srv/agent-web/log/agent-web -/srv/agent-web/box/agent-web":"-/sys/fs/cgroup/user.slice/user-1000.slice -/sys/fs/cgroup/user.slice/user-1100.slice -/sys/fs/cgroup/user.slice/user-1102.slice -/sys/fs/cgroup/system.slice":"user-1100.slice user-1102.slice" \
+                agent-guard:1102:"-/srv/agent-web/answers -/srv/agent-web/quarantine -/srv/agent-web/log/agent-guard -/srv/agent-web/box/agent-guard":"-/sys/fs/cgroup/user.slice/user-1000.slice -/sys/fs/cgroup/user.slice/user-1100.slice -/sys/fs/cgroup/user.slice/user-1101.slice -/sys/fs/cgroup/system.slice":"user-1100.slice user-1101.slice"; do
         IFS=: read -r u n rw cg af <<<"$spec"
         want="[Unit]
 RequiresMountsFor=/home/$u
@@ -1510,8 +1545,8 @@ Environment=AIRLOCK_CONFIG=/etc/claude-airlock/agents/$u.conf"
     done
 }
 
-@test "agent's boxes mount the queue: requests/ read-write, answers/ and lib/ read-only; agent-web and agent-guard get theirs per run" {
-    grep -qx 'AIRLOCK_EXTRA_MOUNTS="/srv/agent-web/requests:rw /srv/agent-web/answers:ro /srv/agent-web/lib:ro"' "$UC/agent.conf"
+@test "agent's boxes mount its own dirs under the queue's box/, never the queue: requests/ read-write, answers/ and lib/ read-only; agent-web and agent-guard get theirs per run" {
+    grep -qx 'AIRLOCK_EXTRA_MOUNTS="/srv/agent-web/box/agent/requests:rw /srv/agent-web/box/agent/answers:ro /srv/agent-web/lib:ro"' "$UC/agent.conf"
     for u in agent-web agent-guard; do
         if grep -q '^AIRLOCK_EXTRA_MOUNTS=' "$UC/$u.conf"; then echo "$u mounts the queue for every box"; return 1; fi
     done

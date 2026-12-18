@@ -1914,13 +1914,16 @@ case "$cmd" in
     shell)
         oexec /bin/bash -l ;;
     reload)
-        # Each user manager's units after an apply changes them; the web and guard users' workers'
-        # path and timer units started too (enabled by airlock-agents-apply).
+        # Each user manager's units after an apply changes them; the agent's relay and the web and
+        # guard users' workers (their path and timer units) started too (enabled by airlock-agents-apply).
         rc=0
         for AS in "$AGENT" $WEB $GUARD $AUDITOR; do
             if [ "$AS" != "$AGENT" ] && ! getent passwd "$AS" >/dev/null; then continue; fi
             octl daemon-reload || rc=1
-            case "$AS" in "$WEB"|"$GUARD") octl start "$AS-worker.path" "$AS-worker.timer" || rc=1 ;; esac
+            case "$AS" in
+                "$AGENT") octl start "$AS-relay.path" "$AS-relay.timer" || rc=1 ;;
+                "$WEB"|"$GUARD") octl start "$AS-worker.path" "$AS-worker.timer" || rc=1 ;;
+            esac
         done
         AS=$AGENT
         exit "$rc" ;;

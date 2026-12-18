@@ -516,15 +516,17 @@ seed_md() { cat "$BATS_TEST_DIRNAME/../config/box-CLAUDE.md"; }
 }
 
 @test "box CLAUDE.md with the proxy's hosts and web research: rule, seeded conventions, hosts, how to ask" {
-  Q="$BATS_TEST_TMPDIR/srv/q"; mkdir -p "$Q/requests" "$Q/answers" "$Q/lib"
-  chmod 755 "$BATS_TEST_TMPDIR/srv" "$Q" "$Q/requests" "$Q/answers" "$Q/lib"
-  rootdirs "$Q/lib"; owns 0 "$Q/requests"; owns 0 "$Q/answers"
+  # the queue's lib/ (root's) and this account's own requests/ and answers/ under its box/<account>
+  # (root's, closed to others)
+  Q="$BATS_TEST_TMPDIR/srv/q"; B="$Q/box/$(id -un)"; mkdir -p "$B/requests" "$B/answers" "$Q/lib"
+  chmod 755 "$BATS_TEST_TMPDIR/srv" "$Q" "$Q/box" "$Q/lib"; chmod 750 "$B"; chmod 700 "$B/requests" "$B/answers"
+  rootdirs "$Q/lib"; owns 0 "$Q/box"; owns 0 "$B"
   # the queue's parents as /srv's would be: root's and closed (the tmpdir's are open)
   d="$(dirname "$Q")"
   while :; do printf '755 %s\n' "$d" >> "$FAKE_OWNERS.modes"; [ "$d" = / ] && break; d="$(dirname "$d")"; done
   printf '# RULE-TOP\n' > "$Q/lib/web-research-rule.md"; printf '\n## HOW-TO-ASK\n' > "$Q/lib/web-research.md"
   chmod 644 "$Q/lib/"*.md; owns 0 "$Q/lib/web-research-rule.md"; owns 0 "$Q/lib/web-research.md"
-  host_config "AIRLOCK_EXTRA_MOUNTS=\"$Q/requests:rw $Q/answers:ro $Q/lib:ro\""
+  host_config "AIRLOCK_EXTRA_MOUNTS=\"$B/requests:rw $B/answers:ro $Q/lib:ro\""
   manifest 'git.example.org 443 git yes\n'
   _launch "$P" >/dev/null 2>&1 || true
   md="$(box_md)"

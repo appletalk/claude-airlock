@@ -75,7 +75,8 @@ OK='operator alice\nagent claude uid 1100 subuid 1100000 home 30G\n'
     run "$A" --user-conf ada-net "$T/site"
     grep -qx 'AIRLOCK_EGRESS_PROXY=/run/airlock-envoy/ada-net/ada-net-web.sock' <<< "$output"
     run "$A" --user-conf ada "$T/site"
-    grep -qx 'AIRLOCK_EXTRA_MOUNTS="/srv/ada-net/requests:rw /srv/ada-net/answers:ro /srv/ada-net/lib:ro"' <<< "$output"
+    grep -qx 'AIRLOCK_EXTRA_MOUNTS="/srv/ada-net/box/ada/requests:rw /srv/ada-net/box/ada/answers:ro /srv/ada-net/lib:ro"' <<< "$output"
+    grep -qx 'AIRLOCK_PASTE_DIR=/srv/ada-inbox/box/pastes' <<< "$output"
 }
 
 @test "a site without web research renders no queue, no web units and no web mounts" {

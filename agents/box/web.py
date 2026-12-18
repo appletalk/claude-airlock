@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
-# The agent's side of web research (docs/agents.md), run in the agent's box, where requests/ is
-# mounted read-write and answers/ read-only:
+# The agent's side of web research (docs/agents.md), run in the agent's box. The box doesn't
+# have the queue: it has the agent's own <queue>/box/<agent>/requests (read-write) and answers
+# (read-only), and the agent's relay unit on the host moves each new question into the queue's
+# requests/ and keeps answers/ a copy of the queue's (within seconds; a question can't be
+# changed or withdrawn once written).
 #
 #   python3 <queue>/lib/web.py ask "<question>" --why "<one line: why you ask>"
 #       queues the question and prints its id
@@ -25,6 +28,7 @@ QUEUE = os.environ.get("AGENTS_WEB_QUEUE", os.path.dirname(LIB_DIR))
 with open(os.path.join(LIB_DIR, "site.json"), encoding="utf-8") as _f:
     SITE = json.load(_f)
 OPERATOR, AGENT = SITE["operator"], SITE["agent"]
+BOX = os.path.join(QUEUE, "box", AGENT)      # the agent's own requests/ and answers/
 ID_RE = re.compile(r"\A[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}\Z")
 ANSWER_CAP = 1 << 20
 
@@ -39,7 +43,9 @@ def ask(question, why, asked_by):
     rid = now.strftime("%Y%m%dT%H%M%SZ-") + secrets.token_hex(3)
     req = {"id": rid, "question": question, "why": why, "asked_by": asked_by,
            "created": now.strftime("%Y-%m-%dT%H:%M:%SZ")}
-    d = os.open(os.path.join(QUEUE, "requests"), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    # The operator asks from the host, straight into the queue; the agent into its own directory.
+    where = QUEUE if asked_by == OPERATOR else BOX
+    d = os.open(os.path.join(where, "requests"), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     tmp = f".{rid}.tmp-{secrets.token_hex(4)}"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=d)
     try:
@@ -52,7 +58,7 @@ def ask(question, why, asked_by):
 
 
 def read_answer(rid):
-    d = os.open(os.path.join(QUEUE, "answers"), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    d = os.open(os.path.join(BOX, "answers"), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
         fd = os.open(rid + ".md", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=d)
     except FileNotFoundError:

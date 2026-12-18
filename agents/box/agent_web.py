@@ -15,15 +15,20 @@
 #
 # The site's names (users, the operator, the internal names a question must not carry) come from
 # site.json beside this file, rendered by airlock-agents-apply from agents.conf.
-# Queue files are opened relative to their directory with O_NOFOLLOW, must be regular files,
-# are read up to a cap, and every write is a temp file made 0640 (0750 for a dir) and renamed
-# into place (the default ACLs give readers the group bits). Exit codes are the contract with
-# the workers (EXIT_* below); anything unexpected is EXIT_ERROR, which the worker retries.
+# A box never has the queue itself: it has its user's own <queue>/box/<user>/, where the worker
+# staged this step's inputs under in/ (copies, laid out as the queue is: in/requests/<id>.json,
+# in/reports/<id>/, ...; read-only here) and takes what the step writes under out/ (out/held/,
+# out/reports/, out/answers/, out/quarantine/), which it then installs in the queue. Whether an
+# id is already published or released is the worker's to know: it sees the queue.
+# Files are opened relative to their directory with O_NOFOLLOW, must be regular files, are read
+# up to a cap, and every write is a temp file renamed into place. Exit codes are the contract
+# with the workers (EXIT_* below); anything unexpected is EXIT_ERROR, which the worker retries.
 import hashlib
 import json
 import os
 import re
 import secrets
+import shutil
 import stat
 import sys
 import html
@@ -35,6 +40,17 @@ QUEUE = os.environ.get("AGENTS_WEB_QUEUE", os.path.dirname(LIB_DIR))   # tests p
 with open(os.path.join(LIB_DIR, "site.json"), encoding="utf-8") as _f:
     SITE = json.load(_f)
 OPERATOR, AGENT, WEB, GUARD = SITE["operator"], SITE["agent"], SITE["web"], SITE["guard"]
+BOX = ""             # this step's <queue>/box/<user>: set in main() from the step
+
+
+def staged(*parts):
+    """A path under in/: what the worker copied from the queue for this step."""
+    return os.path.join(BOX, "in", *parts)
+
+
+def out(*parts):
+    """A path under out/: what the worker installs in the queue after this step."""
+    return os.path.join(BOX, "out", *parts)
 ID_RE = re.compile(r"\A[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}\Z")
 UUID_RE = re.compile(r"\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\Z")
 
@@ -125,6 +141,7 @@ def write_dir(parent, name, files):
     try:
         os.rename(tmp, name, src_dir_fd=parent, dst_dir_fd=parent)
     except OSError:
+        shutil.rmtree(tmp, dir_fd=parent, ignore_errors=True)
         raise Refused(f"{name}: already there")
 
 
@@ -425,28 +442,28 @@ def parse_request(data, rid):
 
 
 def step_check(rid):
-    req_dir = open_dir(os.path.join(QUEUE, "requests"))
+    req_dir = open_dir(staged("requests"))
     data = read_file(req_dir, rid + ".json", REQUEST_CAP)
     here = open_dir(".")
-    held_dir = open_dir(os.path.join(QUEUE, "held"))
+    held_dir = open_dir(out("held"))
     try:
         q, why = parse_request(data, rid)
         findings = question_findings(q, "question") + question_findings(why, "why") + encoded_findings(q + "\n" + why)
     except Refused as e:
         findings = [str(e)]
         q = why = None
-    # the operator approved it (decisions/<id>.approve, mounted only for an approved run): researched
+    # the operator approved it (decisions/<id>.approve, staged only for an approved run): researched
     # with its findings on record; a malformed request can't be, approved or not.
     approved = False
-    if findings and os.path.isdir(os.path.join(QUEUE, "decisions")):
-        approved = exists(open_dir(os.path.join(QUEUE, "decisions")), rid + ".approve")
+    if findings and os.path.isdir(staged("decisions")):
+        approved = exists(open_dir(staged("decisions")), rid + ".approve")
         if approved and q is None:
             raise Refused("approved, but the request is malformed: " + findings[0])
         # What the operator approved is the text they were shown: the marker holds its sha256
         # (`<command> web approve` writes it from the held copy). The agent can rewrite its request at any time, and a
         # re-check rewrites held/, so the request must hash to what the marker says.
         if approved:
-            marker = read_file(open_dir(os.path.join(QUEUE, "decisions")), rid + ".approve", 256)
+            marker = read_file(open_dir(staged("decisions")), rid + ".approve", 256)
             m = re.fullmatch(rb"sha256 ([0-9a-f]{64})\n?", marker)
             if not m:
                 raise Refused("the approval marker names no sha256: approve again (<command> web approve)")
@@ -534,10 +551,8 @@ def step_publish(rid, session, start, end, code, sha, owner):
             or not re.fullmatch(r"[0-9a-f]{64}", sha):
         raise Refused("publish: bad meta arguments")
     here = open_dir(".")
-    reports = open_dir(os.path.join(QUEUE, "reports"))
-    if exists(reports, rid):
-        return EXIT_OK                          # published before a crash: nothing to do
-    req = read_file(open_dir(os.path.join(QUEUE, "requests")), rid + ".json", REQUEST_CAP)
+    reports = open_dir(out("reports"))
+    req = read_file(open_dir(staged("requests")), rid + ".json", REQUEST_CAP)
     if hashlib.sha256(req).hexdigest() != sha:  # the request the check judged, nothing else
         return EXIT_CHANGED
     files = {"request.json": req}
@@ -639,16 +654,16 @@ def scan_text(text, where=""):
 
 def step_scan(rid):
     here = open_dir(".")
-    reports = open_dir(os.path.join(QUEUE, "reports"))
+    reports = open_dir(staged("reports"))
     d = os.open(rid, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=reports)
     findings = []
     report_text = ""
     sources = []
     question = ""
-    # The question comes from the agent's request itself (requests/ is mounted for this), and the
+    # The question comes from the agent's request itself (the worker stages it from requests/), and the
     # copy the web user published must be that request: it never gets to word the question line.
     try:
-        req = read_file(open_dir(os.path.join(QUEUE, "requests")), rid + ".json", REQUEST_CAP)
+        req = read_file(open_dir(staged("requests")), rid + ".json", REQUEST_CAP)
         question, _ = parse_request(req, rid)
         if read_file(d, "request.json", REQUEST_CAP) != req:
             findings.append({"severity": "high", "what": "the published request is not the agent's request"})
@@ -749,11 +764,8 @@ def answer_text(rid, question, result, findings, sources, body):
 
 def step_release(rid):
     here = open_dir(".")
-    # Gated once: a re-run after a crash keeps the first outcome, never rewrites an answer.
-    if exists(open_dir(os.path.join(QUEUE, "answers")), rid + ".md"):
-        return EXIT_OK
-    if exists(open_dir(os.path.join(QUEUE, "quarantine")), rid):
-        return EXIT_QUARANTINE
+    # Gated once: the worker runs this only for an id with neither an answer nor a quarantine
+    # entry, and installs the outcome without replacing one (a re-run after a crash keeps the first).
     meta = json.loads(read_file(here, "findings.json", 1 << 20))
     findings = meta["findings"]
     body = utf8(read_file(here, "normalized.md", REPORT_CAP), "normalized.md")
@@ -764,17 +776,17 @@ def step_release(rid):
         why_q.append("a high scanner finding")
     else:
         try:
-            log = open_dir(os.path.join(QUEUE, "log", GUARD))
+            log = open_dir(staged("log"))
             verdict, reasons = parse_verdict(read_file(log, rid + ".reader.json", VERDICT_CAP))
             if verdict != "pass":
                 why_q.append("the reader said quarantine")
         except Refused as e:
             why_q.append(str(e))
     if not why_q:
-        write_file(open_dir(os.path.join(QUEUE, "answers")), rid + ".md",
+        write_file(open_dir(out("answers")), rid + ".md",
                    answer_text(rid, question, "passed (scanner and reader)", findings, sources, body))
         return EXIT_OK
-    reports = open_dir(os.path.join(QUEUE, "reports"))
+    reports = open_dir(staged("reports"))
     d = os.open(rid, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=reports)
     files = {"findings.json": to_json({**meta, "quarantined_for": why_q, "reader_reasons": reasons}),
              "normalized.md": body.encode(), "sources.norm.json": to_json(sources),
@@ -784,27 +796,22 @@ def step_release(rid):
             files["raw-" + name] = read_file(d, name, cap)
         except Refused:
             pass
-    quarantine = open_dir(os.path.join(QUEUE, "quarantine"))
-    if not exists(quarantine, rid):
-        write_dir(quarantine, rid, files)
+    write_dir(open_dir(out("quarantine")), rid, files)
     return EXIT_QUARANTINE
 
 
 def step_release_approved(rid):
     """The operator's release of a quarantined answer (a decisions/<id>.release marker the worker saw):
     the normalized report from quarantine/<id>/, with the gate result saying so."""
-    if not exists(open_dir(os.path.join(QUEUE, "decisions")), rid + ".release"):
+    if not exists(open_dir(staged("decisions")), rid + ".release"):
         raise Refused("no release marker")
     q = os.open(rid, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC,
-                dir_fd=open_dir(os.path.join(QUEUE, "quarantine")))
+                dir_fd=open_dir(staged("quarantine")))
     meta = json.loads(read_file(q, "findings.json", 1 << 20))
     body = utf8(read_file(q, "normalized.md", REPORT_CAP), "normalized.md")
     sources = json.loads(read_file(q, "sources.norm.json", 1 << 20))
     question = utf8(read_file(q, "question.txt", REQUEST_CAP), "question.txt")
-    answers = open_dir(os.path.join(QUEUE, "answers"))
-    if exists(answers, rid + ".md"):
-        return EXIT_OK
-    write_file(answers, rid + ".md", answer_text(
+    write_file(open_dir(out("answers")), rid + ".md", answer_text(
         rid, question, "quarantined (" + "; ".join(meta.get("quarantined_for", [])) + "), released by " + OPERATOR + " after review",
         meta["findings"], sources, body))
     return EXIT_OK
@@ -814,6 +821,7 @@ def step_release_approved(rid):
 
 STEPS = {"check": (step_check, 1), "publish": (step_publish, 7), "scan": (step_scan, 1),
          "release": (step_release, 1), "release-approved": (step_release_approved, 1)}
+WEB_STEPS = ("check", "publish")     # the web user's; the rest are the guard's
 
 
 def main(argv):
@@ -825,6 +833,8 @@ def main(argv):
         print("agent_web: bad id", file=sys.stderr)
         return EXIT_ERROR
     os.umask(0o077)
+    global BOX
+    BOX = os.path.join(QUEUE, "box", WEB if argv[1] in WEB_STEPS else GUARD)
     try:
         return STEPS[argv[1]][0](*argv[2:])
     except Refused as e:

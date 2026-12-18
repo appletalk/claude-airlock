@@ -16,10 +16,12 @@ setup() {
     mkdir -p "$T/lib"; find "$REPO/agents/box" -maxdepth 1 -type f -exec cp {} "$T/lib/" \;
     printf '{"operator": "alice", "agent": "agent", "web": "agent-web", "guard": "agent-guard", "internal_names": ["qzx.io"], "internal_hosts": ["vega"]}\n' > "$T/lib/site.json"
     export AGENTS_WEB_QUEUE="$T/q" AGENTS_WEB_LIB="$T/lib" AGENTS_WEB_AIRLOCK="$T/bin/airlock"
-    export AGENTS_WEB_COMMON="$REPO/agents/lib/worker-common.sh" CALLS="$T/calls"
+    export AGENTS_WEB_COMMON="$REPO/agents/lib/worker-common.sh" AGENTS_WEB_COPY="$REPO/lib/relay-copy" CALLS="$T/calls"
     Q="$AGENTS_WEB_QUEUE"
-    for d in requests held decisions reports answers quarantine log/agent-web/transcripts log/agent-guard/transcripts; do mkdir -p "$Q/$d"; done
-    mkdir -p "$T/web" "$T/guard" "$T/bin"; : > "$CALLS"
+    for d in requests held decisions reports answers quarantine log/agent-web/transcripts log/agent-guard/transcripts \
+             box/agent-web/in box/agent-web/out box/agent-guard/in box/agent-guard/out box/agent/requests box/agent/answers; do mkdir -p "$Q/$d"; done
+    chmod 0700 "$Q"/box/*/*
+    mkdir -p "$T/web" "$T/guard" "$T/agent" "$T/inbox/pastes" "$T/inbox/box/pastes" "$T/bin"; : > "$CALLS"
     cat > "$T/bin/airlock" <<'S'
 #!/bin/bash
 # One record per call: cwd, mounts, argv (one per line), then a separator.
@@ -27,18 +29,16 @@ setup() {
 if [ "$1" = exec ]; then
     [ -z "${STUB_EXEC_FAIL:-}" ] || exit "$STUB_EXEC_FAIL"
     shift 2
-    # The box's view: queue dirs it doesn't mount are gone, read-only ones can't be written.
-    Q="$AGENTS_WEB_QUEUE" hidden=() ro=()
-    for d in requests held decisions reports answers quarantine log/agent-guard; do
-        case " $AIRLOCK_EXTRA_MOUNTS " in
-            *" $Q/$d:rw "*) ;;
-            *" $Q/$d:ro "*) chmod a-w "$Q/$d"; ro+=("$Q/$d") ;;
-            *) mv "$Q/$d" "$Q/.hidden-${d//\//_}"; hidden+=("$d") ;;
-        esac
-    done
+    # The box's view: the queue is never there, only this user's own in/ (read-only) and out/.
+    Q="$AGENTS_WEB_QUEUE" box="$Q/box/$USER"
+    [ "$AIRLOCK_EXTRA_MOUNTS" = "$box/in:ro $box/out:rw $AGENTS_WEB_LIB:ro" ] || { echo "stub: unexpected mounts" >&2; exit 97; }
+    for d in requests held decisions reports answers quarantine log; do mv "$Q/$d" "$Q/.hidden-$d"; done
+    for b in "$Q"/box/*; do [ "$b" = "$box" ] || mv "$b" "$Q/.hidden-box-${b##*/}"; done
+    chmod -R a-w "$box/in"
     "$@"; rc=$?
-    for d in "${hidden[@]}"; do mv "$Q/.hidden-${d//\//_}" "$Q/$d"; done
-    for d in "${ro[@]}"; do chmod u+w "$d"; done
+    chmod -R u+w "$box/in"
+    for d in requests held decisions reports answers quarantine log; do mv "$Q/.hidden-$d" "$Q/$d"; done
+    for b in "$Q"/.hidden-box-*; do mv "$b" "$Q/box/${b##*.hidden-box-}"; done
     exit "$rc"
 fi
 sid="" name=""
@@ -73,6 +73,7 @@ S
 }
 
 web()   { HOME="$T/web" USER=agent-web bash "$REPO/agents/lib/web-worker"; }
+relay() { AGENTS_RELAY_INBOX="$T/inbox" HOME="$T/agent" USER=agent bash "$REPO/agents/lib/agent-relay"; }
 guard() { HOME="$T/guard" USER=agent-guard bash "$REPO/agents/lib/guard-worker"; }
 approve() {  # approve <id>: alice's marker, the sha256 of the held copy (as agent web approve writes it)
     printf 'sha256 %s\n' "$(sha256sum < "$Q/held/$1.json" | cut -d' ' -f1)" > "$Q/decisions/$1.approve"
@@ -110,13 +111,16 @@ ncalls() { awk -v k="$1" 'BEGIN { RS = "@@end@@\n" } index($0, "\n" k "\n") { c+
     [ ! -s "$CALLS" ]
 }
 
-@test "each box gets exactly its mounts; research and reader runs are restricted, named, and mount nothing" {
+@test "no box mounts the queue: each step gets its user's own in/ and out/; research and reader runs are restricted, named, and mount nothing" {
     ask; web >/dev/null; guard >/dev/null
-    c="$(call check)";   [[ "$c" == *"mounts=$Q/requests:ro $Q/held:rw $AGENTS_WEB_LIB:ro"$'\n'* ]] || { echo "$c"; return 1; }
+    wb="$Q/box/agent-web" gb="$Q/box/agent-guard"
+    c="$(call check)";   [[ "$c" == *"mounts=$wb/in:ro $wb/out:rw $AGENTS_WEB_LIB:ro"$'\n'* ]] || { echo "$c"; return 1; }
     [[ "$c" == *"cwd=$T/web/research"* ]]
-    c="$(call publish)"; [[ "$c" == *"mounts=$Q/requests:ro $Q/reports:rw $AGENTS_WEB_LIB:ro"$'\n'* ]] || { echo "$c"; return 1; }
-    c="$(call scan)";    [[ "$c" == *"mounts=$Q/requests:ro $Q/reports:ro $AGENTS_WEB_LIB:ro"$'\n'* ]] || { echo "$c"; return 1; }
-    c="$(call release)"; [[ "$c" == *"mounts=$Q/reports:ro $Q/log/agent-guard:ro $Q/answers:rw $Q/quarantine:rw $AGENTS_WEB_LIB:ro"$'\n'* ]] || { echo "$c"; return 1; }
+    c="$(call publish)"; [[ "$c" == *"mounts=$wb/in:ro $wb/out:rw $AGENTS_WEB_LIB:ro"$'\n'* ]] || { echo "$c"; return 1; }
+    c="$(call scan)";    [[ "$c" == *"mounts=$gb/in:ro $gb/out:rw $AGENTS_WEB_LIB:ro"$'\n'* ]] || { echo "$c"; return 1; }
+    c="$(call release)"; [[ "$c" == *"mounts=$gb/in:ro $gb/out:rw $AGENTS_WEB_LIB:ro"$'\n'* ]] || { echo "$c"; return 1; }
+    # and no call ever names a queue dir itself
+    if grep -E "^mounts=.*$Q/(requests|held|decisions|reports|answers|quarantine|log)" "$CALLS"; then return 1; fi
     r="$(call "agent-web-$ID")"
     [[ "$r" == *$'mounts=\n'* ]] || { echo "research mounts: $r"; return 1; }
     for want in -p --restricted --strict-mcp-config --tools "WebSearch,WebFetch,Read,Write" --permission-mode dontAsk \
@@ -142,7 +146,8 @@ ncalls() { awk -v k="$1" 'BEGIN { RS = "@@end@@\n" } index($0, "\n" k "\n") { c+
     web >/dev/null; [ "$(ncalls check)" = 1 ]                      # held waits, no re-check
     approve "$ID"; web >/dev/null
     { [ "$(wstate "$ID")" = done ] && [ -f "$Q/reports/$ID/report.md" ]; } || return 1
-    [[ "$(call check 2)" == *"$Q/decisions:ro"* ]]
+    [ -f "$Q/box/agent-web/in/requests/$ID.json" ]                 # the last step's inputs: the request alone
+    [ ! -e "$Q/box/agent-web/in/decisions" ]
     ID2=20261021T120001Z-bbbbbb; ask "Who owns 10.99.0.10?" "$ID2"; web >/dev/null
     touch "$Q/decisions/$ID2.reject"; web >/dev/null
     [ "$(wstate "$ID2")" = rejected ]
@@ -312,10 +317,17 @@ S
     run python3 -I "$AGENTS_WEB_LIB/web.py" ask "What is SCRAM-SHA-256?" --why "a docs check"
     [ "$status" -eq 0 ]; id="$output"
     [[ "$id" =~ ^[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}$ ]]
-    [ "$(stat -c %a "$Q/requests/$id.json")" = 640 ]
+    # in the agent's own directory, until its relay moves it into the queue (still the agent's, 0640)
+    { [ -f "$Q/box/agent/requests/$id.json" ] && [ ! -e "$Q/requests/$id.json" ]; } || return 1
+    relay
+    { [ ! -e "$Q/box/agent/requests/$id.json" ] && [ "$(stat -c %a "$Q/requests/$id.json")" = 640 ]; } || return 1
     run python3 -I "$AGENTS_WEB_LIB/web.py" answer "$id"
     [ "$status" -eq 3 ]; [[ "$output" == *"no answer for $id yet"* ]]
     web >/dev/null; guard >/dev/null
+    run python3 -I "$AGENTS_WEB_LIB/web.py" answer "$id"
+    [ "$status" -eq 3 ]                                           # in the queue, not yet in the agent's copy
+    relay
+    cmp "$Q/answers/$id.md" "$Q/box/agent/answers/$id.md"
     run python3 -I "$AGENTS_WEB_LIB/web.py" answer "$id"
     [ "$status" -eq 0 ]; [[ "$output" == *"UNTRUSTED DATA"* ]]
     run python3 -I "$AGENTS_WEB_LIB/web.py" ask "two
@@ -366,4 +378,93 @@ b"
     STUB_EXEC_FAIL=2 web >/dev/null
     [ "$(wstate "$ID")" = tries-1 ]
     [ "$(grep -c 'check' "$Q/log/agent-web/stages.jsonl")" = 1 ]
+}
+
+# ---- staging: a box has its user's own in/ and out/, never the queue ---------------------------
+
+# The launcher stub wrapped: before each exec step, what the box would see is recorded
+# ($T/seen: one "step: files" line); after it, $WRAP_AFTER (a shell snippet with $step, $box,
+# $id) runs, as a box that wrote something else into out/ would have.
+wrap_airlock() {
+    cat > "$T/bin/airlock.wrap" <<S
+#!/bin/bash
+if [ "\$1" = exec ]; then
+    step=\$6 id=\$7 box="$Q/box/\$USER"
+    echo "\$step: \$(cd "\$box" && find in out -mindepth 1 | sort | tr '\n' ' ')" >> "$T/seen"
+    "$T/bin/airlock.real" "\$@"; rc=\$?
+    eval "\${WRAP_AFTER:-}"
+    exit \$rc
+fi
+exec "$T/bin/airlock.real" "\$@"
+S
+    mv "$T/bin/airlock" "$T/bin/airlock.real"; mv "$T/bin/airlock.wrap" "$T/bin/airlock"; chmod +x "$T/bin/airlock"
+}
+
+@test "each step sees its own id's inputs and an empty out/: nothing of another id, nothing left from the step before" {
+    wrap_airlock
+    OTHER=20261021T115959Z-000000; ask "What is SCRAM?" "$OTHER"; web >/dev/null; guard >/dev/null
+    # leftovers a box could have made, a link among them
+    for u in agent-web agent-guard; do
+        echo left > "$Q/box/$u/out/left"; mkdir -p "$Q/box/$u/out/held/d"; ln -s "$Q/answers" "$Q/box/$u/out/link"; chmod 000 "$Q/box/$u/out/held/d"
+    done
+    : > "$T/seen"; ask; web >/dev/null; guard >/dev/null
+    [ "$(gstate "$ID")" = released ] || { cat "$T/seen"; return 1; }
+    [ "$(grep '^check: ' "$T/seen")" = "check: in/requests in/requests/$ID.json out/held " ] || { cat "$T/seen"; return 1; }
+    [ "$(grep '^publish: ' "$T/seen")" = "publish: in/requests in/requests/$ID.json out/reports " ] || { cat "$T/seen"; return 1; }
+    [ "$(grep '^scan: ' "$T/seen")" = "scan: in/reports in/reports/$ID in/reports/$ID/meta.json in/reports/$ID/report.md in/reports/$ID/request.json in/reports/$ID/sources.json in/requests in/requests/$ID.json out/answers out/quarantine " ] || { cat "$T/seen"; return 1; }
+    grep -q "^release: in/log in/log/$ID.reader.json in/reports .* out/answers out/quarantine \$" "$T/seen" || { cat "$T/seen"; return 1; }
+    if grep -q "$OTHER\|left\|link" "$T/seen"; then cat "$T/seen"; return 1; fi
+    [ -d "$Q/answers" ] && [ -f "$Q/answers/$OTHER.md" ]                 # the link was removed, not followed
+    # staged copies are the user's alone
+    [ "$(stat -c %a "$Q/box/agent-guard/in/requests/$ID.json")" = 600 ] && [ "$(stat -c %a "$Q/box/agent-guard/out")" = 700 ]
+}
+
+@test "what a step leaves in out/ is installed only as plain files: a link, a hard link or a FIFO installs nothing and counts as a failed step" {
+    wrap_airlock; echo secret > "$T/web/creds"; echo secret > "$T/guard/creds"
+    # held/: the check's copy swapped for a link to a file of the web user's
+    export WRAP_AFTER='[ "$step" != check ] || { rm -f "$box/out/held/$id.json"; ln -s "$HOME/creds" "$box/out/held/$id.json"; }'
+    ask "Why is auth.qzx.io slow?"; web >/dev/null
+    [ ! -e "$Q/held/$ID.json" ] && [ "$(wstate "$ID")" = tries-1 ] || { wstate "$ID"; ls -la "$Q/held"; return 1; }
+    # reports/: one file of the report a hard link, then a FIFO, then a subdirectory
+    ID=20261021T120001Z-bbbbbb; ask "What is SCRAM?" "$ID"
+    for swap in 'ln "$HOME/creds" "$box/out/reports/$id/extra"' 'mkfifo "$box/out/reports/$id/pipe"' 'mkdir "$box/out/reports/$id/sub"' \
+                'rm "$box/out/reports/$id/report.md"; ln -s "$HOME/creds" "$box/out/reports/$id/report.md"'; do
+        export WRAP_AFTER="[ \"\$step\" != publish ] || { $swap; }"
+        timeout 60 bash -c "HOME='$T/web' USER=agent-web bash '$REPO/agents/lib/web-worker'" >/dev/null
+        [ ! -e "$Q/reports/$ID" ] || { echo "installed after: $swap"; ls -la "$Q/reports/$ID"; return 1; }
+        rm -f "$T/web/.local/state/agent-web-worker/$ID"            # from the start again
+    done
+    [ -z "$(find "$Q/reports" -mindepth 1 -name '.*')" ]                 # no half-installed temporary dir
+    # answers/: the release's answer swapped for a link
+    export WRAP_AFTER=''; web >/dev/null; [ -f "$Q/reports/$ID/report.md" ]
+    export WRAP_AFTER='[ "$step" != release ] || { rm -f "$box/out/answers/$id.md"; ln -s "$HOME/creds" "$box/out/answers/$id.md"; }'
+    guard >/dev/null
+    [ ! -e "$Q/answers/$ID.md" ] && [ "$(gstate "$ID")" = tries-1 ] || { gstate "$ID"; return 1; }
+    export WRAP_AFTER=''; guard >/dev/null
+    [ "$(gstate "$ID")" = released ] && grep -q 'UNTRUSTED DATA' "$Q/answers/$ID.md"
+}
+
+@test "a request or report that isn't a plain file never reaches a box: a link, a FIFO, a hard link fail the step (given up after three tries)" {
+    echo '{"question": "OUTSIDE"}' > "$T/outside.json"
+    ln -s "$T/outside.json" "$Q/requests/$ID.json"
+    web >/dev/null; web >/dev/null; web >/dev/null
+    [ "$(wstate "$ID")" = failed ] && [ "$(ncalls check)" = 0 ] || { wstate "$ID"; return 1; }
+    rm "$Q/requests/$ID.json"; ID=20261021T120001Z-bbbbbb; mkfifo "$Q/requests/$ID.json"
+    timeout 30 bash -c "HOME='$T/web' USER=agent-web bash '$REPO/agents/lib/web-worker'" >/dev/null     # never blocks on it
+    [ "$(wstate "$ID")" = tries-1 ]
+    rm "$Q/requests/$ID.json"; ID=20261021T120002Z-cccccc; ask "What is SCRAM?" "$ID"; web >/dev/null
+    ln "$Q/reports/$ID/report.md" "$Q/reports/$ID/also"                  # the web user's report grew a hard link
+    guard >/dev/null
+    [ "$(gstate "$ID")" = tries-1 ] && [ "$(ncalls scan)" = 0 ] && [ ! -e "$Q/answers/$ID.md" ] && [ ! -e "$Q/quarantine/$ID" ]
+}
+
+@test "no in/ and out/ (the apply hasn't made them), or one that is a link: nothing runs, and the id isn't used up" {
+    ask; mv "$Q/box/agent-web/in" "$Q/box/agent-web/in.away"
+    run web; [[ "$output" == *"no $Q/box/agent-web/in and out"* ]] || { echo "$output"; return 1; }
+    [ "$(ncalls check)" = 0 ] && [ ! -s "$CALLS" ]
+    ln -s "$Q/requests" "$Q/box/agent-web/in"
+    run web; [ "$(ncalls check)" = 0 ]; [ -f "$Q/requests/$ID.json" ]
+    rm "$Q/box/agent-web/in"; mv "$Q/box/agent-web/in.away" "$Q/box/agent-web/in"
+    web >/dev/null; web >/dev/null
+    [ -f "$Q/reports/$ID/report.md" ] || { wstate "$ID"; return 1; }
 }

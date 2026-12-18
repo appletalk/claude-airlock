@@ -139,3 +139,26 @@ reader read pastes on the host but not in its boxes.
 The writer pastes with their own tool, or with `airlock paste` and `AIRLOCK_PASTE_DIR` set
 in *their* config. That writes the file group-readable (0640), but also mounts the drop box
 into the writer's own boxes.
+
+**Under gVisor, mount a copy of your own.** A gVisor box can't open a directory that is
+another account's, group grant or not ([gvisor.md](gvisor.md#host-files-under-gvisor)); the
+launcher leaves such a paste dir out and says so. Keep a copy the reader owns and point
+`AIRLOCK_PASTE_DIR` at that. It works the same without gVisor, so it is the form to use
+wherever the runtime may change:
+
+```
+install -d -m 0750 -o root -g <reader's primary group> /srv/drop/box
+install -d -m 0700 -o <reader> -g <reader's primary group> /srv/drop/box/pastes
+```
+
+and, as the reader, outside any box, keep it the same as the writer's directory with
+`lib/relay-copy` (regular single-link files up to the cap, no link followed; what the writer
+removes goes from the copy too):
+
+```
+relay-copy --cap 104857600 --mode 600 mirror /srv/drop/pastes /srv/drop/box/pastes
+```
+
+Run it from a systemd user path unit on the writer's directory (`PathChanged=`, with a timer
+as a backstop), or with `--loop 5` where there is no user manager. The agent users' setup does
+this for you ([agents.md](agents.md#web-research)).

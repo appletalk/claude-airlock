@@ -2,9 +2,17 @@
 #
 # The host side of the pipeline: it lists queue names, checks them against the id shape,
 # keeps its own state, launches boxes with fixed arguments and acts on their exit codes. It
-# never opens a file a box or another user wrote, except to copy a run's own transcript (a
-# regular, single-link file under a size cap) into the log: every byte from the agent, the web or a
-# Claude run is parsed in a box (agents/box/agent_web.py, in the queue's lib/).
+# never reads a file a box or another user wrote: it only copies them, by relay-copy's rules (a
+# regular, single-link file under a size cap, no link followed, never parsed). Every byte from
+# the agent, the web or a Claude run is parsed in a box (agents/box/agent_web.py, in the queue's
+# lib/).
+#
+# A box never mounts the queue. Its user owns <queue>/box/<user>/in and out, and those are what
+# a step's box gets (in/ read-only): before a step the worker empties both and copies that id's
+# inputs from the queue into in/ (stage_*); after it, it copies what the step left in out/ into
+# the queue (install_*). On the host the kernel applies the queue's groups and ACLs to this
+# user; in a box they don't count for much (docs/gvisor.md), and this way a box sees one id's
+# files, never the queue.
 # shellcheck shell=bash
 
 # The site's names (rendered by airlock-agents-apply from agents.conf).
@@ -14,7 +22,10 @@
 QUEUE="${AGENTS_WEB_QUEUE:-$AGENTS_QUEUE}"            # test hooks; never set in use
 LIB="${AGENTS_WEB_LIB:-$QUEUE/lib}"
 AIRLOCK="${AGENTS_WEB_AIRLOCK:-$HOME/.local/bin/airlock}"
-case "${WORKER_ROLE:?}" in web) WORKER="$AGENTS_WEB-worker" ;; guard) WORKER="$AGENTS_GUARD-worker" ;; esac
+COPY="${AGENTS_WEB_COPY:-/usr/local/lib/airlock-agents/relay-copy}"
+case "${WORKER_ROLE:?}" in web) WORKER_USER="$AGENTS_WEB" ;; guard) WORKER_USER="$AGENTS_GUARD" ;; esac
+WORKER="$WORKER_USER-worker"
+BOX="$QUEUE/box/$WORKER_USER"                       # this user's own in/ and out/ (the apply makes them)
 STATE="$HOME/.local/state/$WORKER"
 WS="$HOME/${WORKSPACE_NAME:?}"                      # the one workspace: one Claude login, one state dir
 TRIES=3
@@ -63,10 +74,54 @@ clear_ws() {
     rm -rf -- "$HOME/.config/claude-airlock/state/$(printf '%s' "$WS" | sed 's#[^a-zA-Z0-9]#-#g; s#^-*##')/box-memory"
 }
 
-# A deterministic step in a box: python3 -I on agent_web.py with the given queue dirs mounted.
-box_step() {  # box_step "<AIRLOCK_EXTRA_MOUNTS>" <step> <args...>
-    local mounts="$1"; shift
-    (cd "$WS" && AIRLOCK_EXTRA_MOUNTS="$mounts $LIB:ro" "$AIRLOCK" exec -- python3 -I "$LIB/agent_web.py" "$@") </dev/null
+# A deterministic step in a box: python3 -I on agent_web.py, with this user's in/ (read-only)
+# and out/ and the queue's lib/ mounted.
+box_step() {  # box_step <step> <args...>
+    (cd "$WS" && AIRLOCK_EXTRA_MOUNTS="$BOX/in:ro $BOX/out:rw $LIB:ro" "$AIRLOCK" exec -- python3 -I "$LIB/agent_web.py" "$@") </dev/null
+}
+
+# in/ and out/ empty and this user's alone, with the out/ directories the step may write: nothing
+# of one step or id reaches the next. A box had out/ read-write and may have left anything there
+# (find -delete and chmod -R follow no link). If they can't be emptied, the step doesn't run,
+# and that isn't counted against the id.
+stage_reset() {  # stage_reset [out dir...]
+    local d
+    [ -d "$BOX/in" ] && [ ! -L "$BOX/in" ] && [ -d "$BOX/out" ] && [ ! -L "$BOX/out" ] \
+        || { echo "no $BOX/in and out (airlock-agents-apply makes them); nothing runs until they exist" >&2; return 1; }
+    chmod -R u+rwX,go-rwx "$BOX/in" "$BOX/out" 2>/dev/null
+    find "$BOX/in" "$BOX/out" -mindepth 1 -delete && [ -z "$(find "$BOX/in" "$BOX/out" -mindepth 1 -print -quit)" ] \
+        || { echo "$BOX/in and out could not be emptied; nothing runs until they are" >&2; return 1; }
+    for d in "$@"; do mkdir -m 0700 "$BOX/out/$d" || return 1; done
+}
+
+# One input of the step, copied from the queue into in/ under the same name. A source that isn't
+# there is no failure here: the step says what it misses.
+stage_file() {  # stage_file <queue dir> <name> [<source dir, when not $QUEUE/<queue dir>>]
+    local rc=0
+    [ -d "$BOX/in/$1" ] || mkdir -m 0700 "$BOX/in/$1" || return 1
+    python3 -I "$COPY" --mode 600 file "${3:-$QUEUE/$1}" "$2" "$BOX/in/$1" || rc=$?
+    [ "$rc" = 0 ] || [ "$rc" = 3 ]
+}
+stage_dir() {  # stage_dir <queue dir> <id>: a directory of files (reports/<id>, quarantine/<id>)
+    local rc=0
+    [ -d "$BOX/in/$1" ] || mkdir -m 0700 "$BOX/in/$1" || return 1
+    python3 -I "$COPY" --mode 600 dir "$QUEUE/$1" "$2" "$BOX/in/$1" || rc=$?
+    [ "$rc" = 0 ] || [ "$rc" = 3 ]
+}
+
+# What the step left in out/, copied into the queue (0640, a directory 0750: the default ACLs
+# give the readers the group bits). A name the queue already has is kept, and counts as done
+# (installed before a crash), unless the copy may replace it (held/, which a re-check rewrites).
+install_file() {  # install_file [--replace] <queue dir> <name>
+    local rep=() rc=0
+    [ "$1" != --replace ] || { rep=(--replace); shift; }
+    python3 -I "$COPY" file "${rep[@]}" "$BOX/out/$1" "$2" "$QUEUE/$1" || rc=$?
+    [ "$rc" = 0 ] || [ "$rc" = 4 ]
+}
+install_dir() {  # install_dir <queue dir> <id>
+    local rc=0
+    python3 -I "$COPY" dir "$BOX/out/$1" "$2" "$QUEUE/$1" || rc=$?
+    [ "$rc" = 0 ] || [ "$rc" = 4 ]
 }
 
 # A run's transcript, copied into the log: found by the session id the run was given, in this

@@ -52,6 +52,30 @@ is refused inside the box. The socket has to be the client's own (airlock-envoy:
 client`); the launcher accepts such a proxy socket when it is the caller's alone in a directory
 only root writes ([configuration.md](configuration.md#the-socket-rule)).
 
+### Host files under gVisor
+
+**A gVisor box reaches a host file only if its account owns it (owner and group), or everyone
+may read it.** A group grant or an ACL entry for the account works on the host and in a crun
+box, and does nothing in a gVisor box.
+
+Why: with directfs off, every host file is opened by gVisor's gofer, which runs as the box's
+root. On the host that is one of the account's subordinate ids, with its capabilities in the
+box's user namespace only, and the kernel honours those only on files whose owner and group are
+both mapped there: the account's own. On any other file the gofer is "other", so only the world
+bits count. Inside, gVisor then checks owner, group and mode itself, without ACLs.
+
+So what another account hands a box is copied, on the host, into a directory the box's account
+owns:
+
+- The launcher leaves out a paste dir or extra mount that is someone else's and not
+  world-readable, and says so, instead of mounting a directory the box can't open.
+- `lib/relay-copy` is the copy: `mirror` keeps a directory of yours the same as someone else's,
+  `move` hands files on, and both only take regular single-link files under a cap
+  ([scratch-and-pastes.md](scratch-and-pastes.md#a-drop-box-instead-airlock_paste_dir)).
+- The agent users are set up this way whatever the runtime: their boxes mount only directories
+  of their own, and their workers and relay copy to and from the shared queue
+  ([agents.md](agents.md#web-research)).
+
 `airlock doctor` checks the same requirements and starts a throwaway box under gVisor, which has
 to report gVisor's kernel (`uname -r` with `gvisor` in it), have `unshare` refused by the seccomp
 profile (in force inside gVisor) and fail to write a read-only bind it can read.

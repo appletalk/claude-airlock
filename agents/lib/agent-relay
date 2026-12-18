@@ -1,0 +1,63 @@
+#!/bin/bash
+# agent-relay: between what others hand the agent and what its boxes mount (docs/agents.md). Run
+# by <agent>-relay.service in the agent's user manager, started by its path unit when a watched
+# directory changes, and by its timer.
+#
+# A box reaches a host directory reliably only when its own user owns it: under gVisor a group
+# or ACL grant doesn't reach a box at all (docs/gvisor.md). So the agent's boxes mount
+# directories the agent owns, and this, running as the agent on the host (where the kernel does
+# apply the groups and ACLs), keeps them in step with the real ones:
+#
+#   <inbox>/pastes         -> <inbox>/box/pastes          a copy: what the operator hands over
+#   <queue>/answers        -> <queue>/box/<agent>/answers a copy: the gated answers
+#   <queue>/box/<agent>/requests -> <queue>/requests      moved: the boxes' new questions
+#
+# A copy holds what its source holds and nothing else (a paste or answer that goes there goes
+# here; if the source can't be listed, nothing is removed). A question is moved once, never over
+# an existing one; anything else a box leaves in requests/ is removed. It copies by relay-copy's
+# rules (regular single-link files under a cap, no link followed) and never reads a byte itself.
+set -u
+# The site's names (rendered by airlock-agents-apply from agents.conf).
+# shellcheck source=/dev/null
+. "${AIRLOCK_AGENTS_ENV:-/etc/claude-airlock/agents/agents.env}"
+COPY="${AGENTS_WEB_COPY:-/usr/local/lib/airlock-agents/relay-copy}"       # test hooks; never set in use
+INBOX="${AGENTS_RELAY_INBOX:-$AGENTS_INBOX}"
+QUEUE="${AGENTS_WEB_QUEUE:-${AGENTS_QUEUE:-}}"
+export PATH=/usr/local/bin:/usr/bin
+ID='[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}'
+PASTE_CAP=$((100 * 1024 * 1024))    # a screenshot is a few MB; a larger file is left out, and said
+REQUEST_CAP=16384                   # agent_web.py's
+ANSWER_CAP=$((1024 * 1024))         # web.py's
+
+# One step. Its result: changed (another pass follows), failed (said, and the run fails), or neither.
+changed=0 failed=0
+step() {  # step <what> <relay-copy arguments...>
+    local what=$1 rc=0; shift
+    python3 -I "$COPY" "$@" || rc=$?
+    case $rc in
+        0) ;;
+        10) changed=1 ;;
+        *) echo "agent-relay: $what failed (exit $rc)" >&2; failed=1 ;;
+    esac
+}
+# A directory of the agent's own that a box mounts: its alone again, whatever a box did to its
+# mode (requests/ is read-write there).
+own() { [ -d "$1" ] && [ ! -L "$1" ] && chmod 0700 "$1"; }
+
+# Until a pass changes nothing (what arrives while this runs doesn't start it again: the watch
+# fires only while it is stopped), at most 20 passes a run; the timer takes what is left.
+for _ in $(seq 20); do
+    changed=0
+    if own "$INBOX/box/pastes"; then
+        step "the pastes" --cap "$PASTE_CAP" --mode 600 mirror "$INBOX/pastes" "$INBOX/box/pastes"
+    else echo "agent-relay: no $INBOX/box/pastes (airlock-agents-apply makes it)" >&2; failed=1; fi
+    if [ -n "$QUEUE" ]; then
+        box="$QUEUE/box/$AGENTS_AGENT"
+        if own "$box/requests" && own "$box/answers"; then
+            step "the questions" --cap "$REQUEST_CAP" --match "$ID\\.json" move "$box/requests" "$QUEUE/requests"
+            step "the answers" --cap "$ANSWER_CAP" --mode 600 --match "$ID\\.md" mirror "$QUEUE/answers" "$box/answers"
+        else echo "agent-relay: no $box/requests and answers (airlock-agents-apply makes them)" >&2; failed=1; fi
+    fi
+    [ "$changed" = 1 ] && [ "$failed" = 0 ] || break
+done
+exit "$failed"
