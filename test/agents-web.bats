@@ -10,14 +10,18 @@ setup() {
     T="$BATS_TEST_TMPDIR"
     # The site's names, as airlock-agents-apply renders them, and the in-box lib with its site.json.
     export AIRLOCK_AGENTS_ENV="$T/agents.env"
-    printf '%s\n' AGENTS_OPERATOR=alice AGENTS_COMMAND=agent AGENTS_AGENT=agent AGENTS_AGENT_UID=1100 \
-        AGENTS_WEB=agent-web AGENTS_WEB_UID=1101 AGENTS_GUARD=agent-guard AGENTS_GUARD_UID=1102 \
-        "AGENTS_QUEUE=$T/q" AGENTS_DAILY_CAP=40 > "$AIRLOCK_AGENTS_ENV"
+    # (every user's uid is ours here: one account plays them all, and a copy takes only files of
+    # the users that write a directory)
+    site_env() {  # site_env <operator uid> <agent uid> <web uid> <guard uid>
+        printf '%s\n' AGENTS_OPERATOR=alice "AGENTS_OPERATOR_UID=$1" AGENTS_COMMAND=agent AGENTS_AGENT=agent "AGENTS_AGENT_UID=$2" \
+            AGENTS_WEB=agent-web "AGENTS_WEB_UID=$3" AGENTS_GUARD=agent-guard "AGENTS_GUARD_UID=$4" \
+            "AGENTS_QUEUE=$T/q" AGENTS_DAILY_CAP=40 > "$AIRLOCK_AGENTS_ENV"
+    }
+    site_env "$(id -u)" "$(id -u)" "$(id -u)" "$(id -u)"
     mkdir -p "$T/lib"; find "$REPO/agents/box" -maxdepth 1 -type f -exec cp {} "$T/lib/" \;
     printf '{"operator": "alice", "agent": "agent", "web": "agent-web", "guard": "agent-guard", "internal_names": ["qzx.io"], "internal_hosts": ["vega"]}\n' > "$T/lib/site.json"
     export AGENTS_WEB_QUEUE="$T/q" AGENTS_WEB_LIB="$T/lib" AGENTS_WEB_AIRLOCK="$T/bin/airlock"
     export AGENTS_WEB_COMMON="$REPO/agents/lib/worker-common.sh" AGENTS_WEB_COPY="$REPO/lib/relay-copy" CALLS="$T/calls"
-    export AGENTS_WEB_TEST_UID="$(id -u)"                         # one uid plays every user here
     Q="$AGENTS_WEB_QUEUE"
     for d in requests held decisions reports answers quarantine log/agent-web/transcripts log/agent-guard/transcripts \
              box/agent-web/in box/agent-web/out box/agent-guard/in box/agent-guard/out box/agent/requests box/agent/answers; do mkdir -p "$Q/$d"; done
@@ -572,7 +576,7 @@ S
     export WRAP_AFTER='[ "$step" != check ] || mv "$box/out" "$box/out.away"'
     web >/dev/null 2>&1
     [ "$(ncalls "agent-web-$ID")" = 0 ] && [ ! -e "$T/web/.local/state/agent-web-worker/$ID" ] || { wstate "$ID"; return 1; }
-    [ -z "$(ls "$T/web/.local/state/agent-web-worker/" | grep '^\.runs-' || true)" ] || [ "$(cat "$T/web/.local/state/agent-web-worker"/.runs-*)" = 0 ]
+    if ls -A "$T/web/.local/state/agent-web-worker/" | grep -q '^\.runs-'; then echo "a run was taken from the daily cap"; return 1; fi
     export WRAP_AFTER=''; mv "$Q/box/agent-web/out.away" "$Q/box/agent-web/out"
     web >/dev/null; [ "$(wstate "$ID")" = done ]
     # the guard the same way
@@ -624,4 +628,83 @@ S
     ask; web >/dev/null; guard >/dev/null
     [ "$(gstate "$ID")" = released ]
     [ -z "$(find "$Q/box/agent-web/in" "$Q/box/agent-web/out" "$Q/box/agent-guard/in" "$Q/box/agent-guard/out" -mindepth 1)" ]
+}
+
+# ---- second review round ----------------------------------------------------------------------
+
+@test "every copy names whose files it takes: the writers of each queue dir, and for what a box left, this user alone" {
+    # a copier that records its arguments and makes no copy (its exit 5: nothing is counted)
+    printf 'import sys\nopen("%s", "a").write(" ".join(sys.argv[1:]) + "\\n")\nsys.exit(5)\n' "$T/args" > "$T/copylog"
+    site_env 7000 7001 7002 7003
+    ask; AGENTS_WEB_COPY="$T/copylog" web >/dev/null 2>&1 || true
+    grep -qx -- "--mode 600 --owner 7001,7000 file -- $Q/requests $ID.json $Q/box/agent-web/in/requests" "$T/args" || { cat "$T/args"; return 1; }
+    # an approved run: the operator's marker is the operator's alone
+    : > "$T/args"; mkdir -p "$T/web/.local/state/agent-web-worker"; echo approved > "$T/web/.local/state/agent-web-worker/$ID"
+    printf 'import sys\nopen("%s", "a").write(" ".join(sys.argv[1:]) + "\\n")\nsys.exit(0 if "requests" in sys.argv[-1] else 5)\n' "$T/args" > "$T/copylog2"
+    AGENTS_WEB_COPY="$T/copylog2" web >/dev/null 2>&1 || true
+    grep -qx -- "--mode 600 --owner 7000 file -- $Q/decisions $ID.approve $Q/box/agent-web/in/decisions" "$T/args" || { cat "$T/args"; return 1; }
+    # the guard: the request is the agent's or the operator's, the report the web user's
+    : > "$T/args"; mkdir -p "$Q/reports/$ID"
+    AGENTS_WEB_COPY="$T/copylog2" guard >/dev/null 2>&1 || true
+    grep -qx -- "--mode 600 --owner 7001,7000 file -- $Q/requests $ID.json $Q/box/agent-guard/in/requests" "$T/args" || { cat "$T/args"; return 1; }
+    grep -qx -- "--mode 600 --owner 7002 dir -- $Q/reports $ID $Q/box/agent-guard/in/reports" "$T/args" || { cat "$T/args"; return 1; }
+    # and with the real copier, files that are not their writers' (here: everything, the writers
+    # being other uids) never reach a box: the request is refused, a counted failure
+    rm -rf "$Q/reports/$ID" "$T/web/.local/state/agent-web-worker/$ID"; : > "$CALLS"
+    web >/dev/null 2>&1
+    [ "$(wstate "$ID")" = tries-1 ] || { wstate "$ID"; return 1; }
+    [ ! -s "$CALLS" ]
+}
+
+@test "what a step left in out/, and this worker's own files, are taken as this user's (and its subordinate ids'), nobody else's" {
+    me="$(id -u)"
+    cat > "$T/copywrap" <<PY
+import os, sys
+open("$T/args", "a").write(" ".join(sys.argv[1:]) + "\n")
+os.execv(sys.executable, [sys.executable, "-I", "$REPO/lib/relay-copy"] + sys.argv[1:])
+PY
+    export STUB_RESEARCH=inject
+    ask; AGENTS_WEB_COPY="$T/copywrap" web >/dev/null; AGENTS_WEB_COPY="$T/copywrap" guard >/dev/null
+    touch "$Q/decisions/$ID.release"; AGENTS_WEB_COPY="$T/copywrap" guard >/dev/null
+    [ "$(gstate "$ID")" = released-by-operator ] || { gstate "$ID"; cat "$T/args"; return 1; }
+    # every call names owners
+    if grep -v -- '--owner [0-9]' "$T/args"; then return 1; fi
+    # installs from out/, and the stagings of this user's own log and quarantine entry
+    own="$(grep -E " -- $Q/box/[a-z-]+/out/| -- $Q/(log/agent-guard|quarantine) " "$T/args")"
+    [ "$(printf '%s\n' "$own" | wc -l)" -ge 4 ] || { cat "$T/args"; return 1; }
+    if printf '%s\n' "$own" | grep -Ev -- "--owner $me(,[0-9]+-[0-9]+)* (file|dir) "; then return 1; fi
+}
+
+@test "the guard's staging faults are not the id's either: no in/ and out/, or a copy of its own quarantine entry that can't be made, counts nothing" {
+    ask; web >/dev/null
+    mv "$Q/box/agent-guard/out" "$Q/box/agent-guard/out.away"
+    for _ in 1 2 3 4; do guard >/dev/null 2>&1 || true; done
+    [ ! -e "$T/guard/.local/state/agent-guard-worker/$ID" ]
+    [ "$(ncalls scan)" = 0 ]
+    mv "$Q/box/agent-guard/out.away" "$Q/box/agent-guard/out"
+    export STUB_RESEARCH=inject
+    ID=20261021T120001Z-bbbbbb; ask "What is SCRAM?" "$ID"; web >/dev/null; guard >/dev/null
+    [ "$(gstate "$ID")" = quarantined ]
+    touch "$Q/decisions/$ID.release"
+    # the operator's release: in/ and out/ gone, then a copier that can't copy the entry
+    mv "$Q/box/agent-guard/in" "$Q/box/agent-guard/in.away"
+    for _ in 1 2 3 4; do guard >/dev/null 2>&1 || true; done
+    [ "$(gstate "$ID")" = quarantined ]
+    mv "$Q/box/agent-guard/in.away" "$Q/box/agent-guard/in"
+    cat > "$T/copy5q" <<PY
+import os, sys
+if "dir" in sys.argv and sys.argv[-1].endswith("/in/quarantine"):
+    sys.exit(5)
+os.execv(sys.executable, [sys.executable, "-I", "$REPO/lib/relay-copy"] + sys.argv[1:])
+PY
+    for _ in 1 2 3 4; do AGENTS_WEB_COPY="$T/copy5q" guard >/dev/null 2>&1 || true; done
+    [ "$(gstate "$ID")" = quarantined ] || { gstate "$ID"; return 1; }
+    [ ! -e "$Q/answers/$ID.md" ]
+    guard >/dev/null
+    [ "$(gstate "$ID")" = released-by-operator ]
+    # its own entry malformed (a link in it) is a failed release, counted
+    ID=20261021T120002Z-cccccc; ask "What is SCRAM?" "$ID"; web >/dev/null; guard >/dev/null
+    ln -s /etc/passwd "$Q/quarantine/$ID/extra"; touch "$Q/decisions/$ID.release"
+    guard >/dev/null 2>&1
+    [ "$(gstate "$ID")" = quarantined-tries-1 ] || { gstate "$ID"; return 1; }
 }

@@ -184,7 +184,6 @@ for row in "${boxdirs[@]}"; do
         check denied "$d: $o read $u's file" "$o" read "$d/$TAG-$u"
         check denied "$d: $o create" "$o" create "$d/$TAG-$o"
     done
-    check denied "$u can't move $up away" "$u" rename "$up" "$up.$TAG-moved"
 done
 for u in $USERS; do check denied "$u create in $Q/box" "$u" create "$Q/box/$TAG-$u"; done
 
@@ -235,15 +234,16 @@ for _ in $(seq 20); do [ -e "$IN/box/pastes/$PASTE" ] || break; sleep 1; done
 expect no "a paste removed goes from $A's copy within 20 s" test -e "$IN/box/pastes/$PASTE"
 expect no "and what was in the copy but never in pastes/ is gone with it" test -e "$IN/box/pastes/$TAG-direct"
 # The relay isn't started by its own writes (a start every 2 minutes, and one per change).
-n="$(journalctl USER_UNIT="$A-relay.service" --since -10min -o cat 2>/dev/null | grep -c '^Started ' || true)"
+n="$(journalctl USER_UNIT="$A-relay.service" --since -10min -o cat 2>/dev/null | grep -c '^Starting ' || true)"
 [ "${n:-0}" -le 30 ] && pass "$A's relay started $n time(s) in 10 minutes (not spinning)" || fail "$A's relay started $n times in 10 minutes: it triggers itself"
 [ "$(cat /proc/sys/fs/protected_hardlinks 2>/dev/null)" = 1 ] && pass "fs.protected_hardlinks is 1 (nobody links a file they couldn't read and write into a dir a copy reads)" \
     || fail "fs.protected_hardlinks is not 1: an account can hard-link another's file into a shared dir, and the copies' link count check can be raced"
 # Every directory $A's config hands its boxes is $A's own, or root's and readable by all (lib/).
+# (The config is root's and a shell file: read as the launcher reads it, in a shell of its own.)
 conf=/etc/claude-airlock/agents/$A.conf
-# shellcheck disable=SC2013  # the entries are words on one line
-for d in $(sed -n 's/^AIRLOCK_EXTRA_MOUNTS="\{0,1\}\([^"]*\)"\{0,1\}$/\1/p; s/^AIRLOCK_PASTE_DIR=\(.*\)$/\1:ro/p' "$conf" 2>/dev/null); do
-    d=${d%:*}
+# shellcheck disable=SC2016,SC1090  # expanded in that shell
+for d in $(bash -c 'set +u; AIRLOCK_PASTE_DIR="" AIRLOCK_EXTRA_MOUNTS=""; . "$1" >/dev/null 2>&1; printf "%s\n" "${AIRLOCK_PASTE_DIR:+$AIRLOCK_PASTE_DIR:ro}" $AIRLOCK_EXTRA_MOUNTS' _ "$conf" 2>/dev/null); do
+    case "$d" in /*:ro|/*:rw) d=${d%:*} ;; *) continue ;; esac
     if [ "$(stat -c %U:%G "$d" 2>/dev/null)" = "$A:$(id -gn "$A")" ]; then pass "$conf: $d is $A's own"
     elif [ "$(stat -c %U "$d" 2>/dev/null)" = root ] && [ -n "$(find "$d" -maxdepth 0 -perm -005 2>/dev/null)" ]; then pass "$conf: $d is root's, readable by all"
     else fail "$conf: $d is neither $A's own nor root's and readable by all: a box can't rely on reaching it (docs/gvisor.md)"; fi

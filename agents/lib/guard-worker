@@ -95,10 +95,16 @@ while :; do
                 if [ -e "$QUEUE/answers/$id.md" ]; then rc=$EXIT_OK      # released before a crash
                 elif ! stage_reset answers; then log_stage "$id" release "its own in/ and out/ are not usable, skipped"; continue
                 elif ! stage_file decisions "$id.release"; then stage_failed "$id" release 75; continue
-                elif ! stage_dir quarantine "$id"; then rc=$EXIT_ERROR     # this user's own entry, malformed
                 else
-                    box_step release-approved "$id"; rc=$?
-                    [ "$rc" != "$EXIT_OK" ] || install_file answers "$id.md" || rc=$EXIT_ERROR
+                    # this user's own entry: malformed counts as a failed release, a copy that
+                    # couldn't be made is left for the next pass
+                    stage_dir quarantine "$id"; rc=$?
+                    case $rc in
+                        0) box_step release-approved "$id"; rc=$?
+                           [ "$rc" != "$EXIT_OK" ] || install_file answers "$id.md" || rc=$EXIT_ERROR ;;
+                        1) rc=$EXIT_ERROR ;;
+                        *) stage_failed "$id" release 75; continue ;;
+                    esac
                 fi
                 if [ "$rc" = "$EXIT_OK" ]; then set_state "$id" released-by-operator; log_stage "$id" release "released by the operator"
                 elif [ "$rc" != "$EXIT_ERROR" ]; then log_stage "$id" release "box did not run, will retry" "$rc"

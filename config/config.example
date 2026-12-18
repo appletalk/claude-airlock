@@ -77,7 +77,7 @@ AIRLOCK_SHARE_BASE="$HOME/development"
 # ":rw" needs a directory root owns, or one of yours inside a 0700 directory of yours. Under
 # gVisor a box reaches only directories that are yours or that everyone may read and enter, and
 # writes only in yours (docs/dedicated-user.md). A failing entry is skipped with a warning.
-# AIRLOCK_EXTRA_MOUNTS="/srv/queue/requests:rw /srv/queue/answers:ro"
+# AIRLOCK_EXTRA_MOUNTS="/srv/queue/box/agent/requests:rw /srv/queue/box/agent/answers:ro"
 #
 # A Claude Code managed-settings drop-in for every box of this account (a JSON object in a
 # file root owns and only root may write): restrictions the box can't loosen, such as denied

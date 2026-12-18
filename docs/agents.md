@@ -266,8 +266,9 @@ Each question goes through three steps:
    quarantine it). The answer prints the sources inside the report's fence. Anything
    suspicious is held for you: `claude-agent web show` and `release`.
 
-**No box mounts the queue.** The queue's directories are root's, shared between the users by
-group and ACL, and a box reaches a host directory reliably only when its own user owns it
+**No box mounts the queue's shared directories** (of the queue itself a box gets only `lib/`,
+root's scripts and prompts, read-only). They are root's, shared between the users by group
+and ACL, and a box reaches a host directory reliably only when its own user owns it
 (under gVisor a group or ACL grant doesn't reach a box at all: [gvisor.md](gvisor.md#host-files-under-gvisor)).
 So each user has directories of its own in the queue's `box/<user>/` (the user's too, mode
 0700, mounted by no box: whatever a box does to the directory it has, nobody else gets to it),
@@ -276,7 +277,8 @@ the groups and ACLs:
 
 - **The agent** has `box/<agent>/requests` (its boxes write new questions there) and
   `box/<agent>/answers`, and the inbox's `box/pastes`. Its relay unit (`<agent>-relay`, in its
-  user manager: a watch on the directories and a 2-minute timer) moves each new question into
+  user manager: a watch on the directories and a 2-minute timer; without web research it still
+  runs, for the pastes) moves each new question into
   the queue's `requests/`, and keeps `answers` and `pastes` copies of the queue's `answers/` and
   the inbox's `pastes/`: what goes there, goes in the copy. A question can't be changed or
   withdrawn once written, and never replaces one in the queue.

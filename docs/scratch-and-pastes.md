@@ -118,7 +118,10 @@ The check:
 
 - It is named by its real path and writable only by its owner (the writer).
 - Every directory above it is root's and writable by root alone (so not under `/tmp`). The
-  writer can change what is in it, never swap it for a link to somewhere else.
+  writer can change what is in it, never swap it for a link to somewhere else. One exception:
+  the directory right above may be yours instead, if it is outside your home and closed to
+  everyone else (mode 0700), which is what a copy of your own sits in (below). Never hand
+  that directory to a box.
 - It is checked again, and must be the same directory, right before the engine starts.
 - It is not your home, inside the workspace, a protected path, or a system directory
   (`/etc`, `/usr`, `/var`, `/opt`, ...), which would cover the box's own.

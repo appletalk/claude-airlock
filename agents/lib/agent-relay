@@ -35,11 +35,11 @@ ANSWER_CAP=$((1024 * 1024))         # web.py's
 # questions.
 # (with its subordinate ids: whatever the runtime, a box's processes run as this user or as one
 # of those).
-ME="$(id -u)$(awk -F: -v u="$(id -un)" '$1 == u && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ { printf ",%d-%d", $2, $2 + $3 - 1 }' /etc/subuid 2>/dev/null)"
-if [ -n "${AGENTS_WEB_TEST_UID:-}" ]; then U_OP=$AGENTS_WEB_TEST_UID U_GUARD=$AGENTS_WEB_TEST_UID   # tests: one uid plays every user
-else
-    U_GUARD=${AGENTS_GUARD_UID:-}
-    U_OP="$(id -u "$AGENTS_OPERATOR")" || { echo "agent-relay: no user $AGENTS_OPERATOR; nothing runs" >&2; exit 1; }
+ME="$(id -u)$(awk -F: -v u="$(id -un)" -v n="$(id -u)" '($1 == u || $1 == n) && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ { printf ",%d-%d", $2, $2 + $3 - 1 }' /etc/subuid 2>/dev/null)"
+U_GUARD=${AGENTS_GUARD_UID:-}
+U_OP="${AGENTS_OPERATOR_UID:-$(id -u "$AGENTS_OPERATOR" 2>/dev/null)}"   # (an env file from before it carried the uid)
+if ! [[ "$U_OP" =~ ^[0-9]+$ ]] || { [ -n "${AGENTS_WEB_QUEUE:-${AGENTS_QUEUE:-}}" ] && ! [[ "$U_GUARD" =~ ^[0-9]+$ ]]; }; then
+    echo "agent-relay: the site's env names no uid for $AGENTS_OPERATOR or the guard user (sudo airlock-agents-apply --confirm renders it); nothing runs" >&2; exit 1
 fi
 
 # One step. Its result: changed (another pass follows), failed (said, and the run fails), or neither.
@@ -71,8 +71,9 @@ for _ in $(seq 20); do
     if [ -n "$QUEUE" ]; then
         box="$QUEUE/box/$AGENTS_AGENT"
         if own "$box/requests" && own "$box/answers"; then
-            step "the questions" --cap "$REQUEST_CAP" --owner "$ME" --match "$ID\\.json" move -- "$box/requests" "$QUEUE/requests"
+            # (the answers first: nothing a box left in requests/ can hold them up)
             step "the answers" --cap "$ANSWER_CAP" --mode 600 --owner "$U_GUARD" --match "$ID\\.md" mirror -- "$QUEUE/answers" "$box/answers"
+            step "the questions" --cap "$REQUEST_CAP" --owner "$ME" --match "$ID\\.json" move -- "$box/requests" "$QUEUE/requests"
         else echo "agent-relay: no $box/requests and answers, or not this user's to set (airlock-agents-apply makes them; after an upgrade its user manager must be restarted before it may write there)" >&2; failed=1; fi
     fi
     [ "$changed" = 1 ] && [ "$failed" = 0 ] || break

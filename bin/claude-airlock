@@ -1114,10 +1114,11 @@ _airlock_paste_dir_check() { _airlock_host_dir_check "$1" paste; }
 # may be group-writable (a queue several accounts write); it must be root's or this account's
 # and never world-writable. Every directory above it is still root's and root-writable only.
 # One exception, for both: the directory right above may be this account's own instead of
-# root's when it is closed to everyone else (no group or other bits). Nobody but this account
-# can then swap what is in it, and it is what lets a box have a directory of its account's own
-# without that directory ever being open to others (the box can chmod the directory it mounts,
-# never the one above it, which it doesn't have).
+# root's when it is closed to everyone else (no group or other bits) and outside the account's
+# home. Nobody but this account can then swap what is in it, and it is what lets a box have a
+# directory of its account's own without that directory ever being open to others (the box can
+# chmod the directory it mounts, never the one above it, which it doesn't have: never hand
+# that one to a box).
 _airlock_extra_mount_check() { _airlock_host_dir_check "$1" extra; }
 # Whether a box reaches a host directory under this launch's runtime. Under gVisor
 # (AIRLOCK_RUNTIME=runsc) every host file is opened by gVisor's gofer, which is the box's root:
@@ -1174,8 +1175,11 @@ _airlock_host_dir_check() {   # $1 = path, $2 = paste | extra
   while :; do
     u="$(stat -c %u "$d")" m="$(stat -c %a "$d")"
     if [ "$d" != "$c" ] && [ "$u" != 0 ]; then
-      if [ "$d" != "$(dirname "$c")" ] || [ "$u" != "$(id -u)" ] || [[ ! "$m" =~ ^[0-7]{3,4}$ ]] || (( 8#$m & 8#077 )); then
-        echo "'$d' (above '$c') must be root's, or, right above it, yours and closed to everyone else (0700), so the directory's owner cannot swap it" >&2; return 1
+      # (Never in your home: that tree is where boxes get their workspaces and shares, and a
+      # box that had the directory above could swap what is in it.)
+      if [ "$d" != "$(dirname "$c")" ] || [ "$u" != "$(id -u)" ] || [[ ! "$m" =~ ^[0-7]{3,4}$ ]] || (( 8#$m & 8#077 )) \
+         || [ "$d" = "$home" ] || [[ "$d" == "$home"/* ]]; then
+        echo "'$d' (above '$c') must be root's, or, right above it and outside your home, yours and closed to everyone else (0700), so the directory's owner cannot swap it" >&2; return 1
       fi
     fi
     if [[ ! "$m" =~ ^[0-7]{3,4}$ ]] || (( 8#$m & 8#022 )); then

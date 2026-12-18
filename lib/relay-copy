@@ -60,7 +60,8 @@ TMP_RE = re.compile(r"\A\.relay-[0-9a-f]{16}\.tmp\Z")      # our own temporary n
 DIR_MAX = 32             # files in a copied directory
 STALE_TMP = 3600         # a temporary name older than this is a crashed write
 DOT_MAX = 16             # writes in progress a move's source may hold
-TREE_STEPS = 200000      # directories entered while removing one entry (a tree that keeps growing ends there)
+TREE_STEPS = 200000      # directories emptied while removing one entry, and
+TREE_SECONDS = 20        # the time it may take (a tree someone keeps growing ends there)
 CHUNK = 1 << 20
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 
@@ -85,6 +86,9 @@ OPENED = []              # directory descriptors of this pass, closed after it
 
 
 def open_dir(path, dir_fd=None, dest=False):
+    """A descriptor on a directory. One that isn't there is Missing; one inside the source
+    (dir_fd given) that can't be opened is its writer's doing (Refused); the source and
+    destination directories themselves are not their writers' to close (Failed)."""
     try:
         fd = os.open(path, DIR_FLAGS, dir_fd=dir_fd)
         OPENED.append(fd)
@@ -94,6 +98,8 @@ def open_dir(path, dir_fd=None, dest=False):
             raise Failed(f"the destination directory can't be opened ({e.strerror})")
         if isinstance(e, FileNotFoundError):
             raise Missing("no such directory")
+        if dir_fd is None:
+            raise Failed(f"the source directory can't be opened ({e.strerror})")
         raise Refused(f"a source directory can't be opened ({e.strerror})")
 
 
@@ -222,53 +228,69 @@ def open_tree(dirfd, name):
             os.chmod(f"/proc/self/fd/{p}", 0o700)
         except OSError:
             pass                    # not ours to chmod: the open below says if that matters
-        return os.open(f"/proc/self/fd/{p}", os.O_RDONLY | os.O_DIRECTORY | os.O_NONBLOCK | os.O_CLOEXEC)
+        try:
+            return os.open(f"/proc/self/fd/{p}", os.O_RDONLY | os.O_DIRECTORY | os.O_NONBLOCK | os.O_CLOEXEC)
+        except FileNotFoundError:   # no /proc here: said, never read as "it is gone"
+            raise OSError(errno.ENOSYS, "no /proc to open a directory through")
     finally:
         os.close(p)
 
 
 def remove(dirfd, name):
     """name in dirfd, whatever it is: a file, a link (never followed), a directory with all in
-    it, however deep and whatever its modes. Two descriptors at most: it walks down to a
-    directory that holds no directory, empties and removes it, and starts again from the top."""
-    for _ in range(TREE_STEPS):
-        try:
-            os.unlink(name, dir_fd=dirfd)
-            return
-        except FileNotFoundError:
-            return
-        except (IsADirectoryError, PermissionError):
-            pass
-        parent, cur, top = os.dup(dirfd), name, True
-        try:
-            while True:
-                fd = open_tree(parent, cur)
-                sub = None
+    it, however deep and whatever its modes. Linear in what the tree holds, and three
+    descriptors at most: a directory found inside is first moved up into the top one, under a
+    name of ours, and emptied from there, so no depth is ever walked twice. It ends after
+    TREE_STEPS directories or TREE_SECONDS (a tree someone keeps growing), with an error."""
+    try:
+        os.unlink(name, dir_fd=dirfd)
+        return
+    except FileNotFoundError:
+        return
+    except (IsADirectoryError, PermissionError):
+        pass
+    top = open_tree(dirfd, name)
+    deadline, steps = time.monotonic() + TREE_SECONDS, 0
+    try:
+        while True:
+            again = False
+            if time.monotonic() > deadline:
+                raise OSError(errno.ETIMEDOUT, "a directory that could not be emptied in time")
+            for e in os.listdir(top):
+                if _unlink(top, e):
+                    continue
+                steps += 1
+                if steps > TREE_STEPS or time.monotonic() > deadline:
+                    raise OSError(errno.ETIMEDOUT, "a directory that could not be emptied in time")
+                sub = open_tree(top, e)
                 try:
-                    for e in os.listdir(fd):
-                        try:
-                            os.unlink(e, dir_fd=fd)
-                        except FileNotFoundError:
-                            pass
-                        except (IsADirectoryError, PermissionError):
-                            if stat.S_ISDIR(os.stat(e, dir_fd=fd, follow_symlinks=False).st_mode):
-                                sub = e
-                            else:
-                                raise
-                except BaseException:
-                    os.close(fd)
-                    raise
-                if sub is None:
-                    os.close(fd)
-                    os.rmdir(cur, dir_fd=parent)
-                    if top:
-                        return
-                    break
-                os.close(parent)
-                parent, cur, top = fd, sub, False
-        finally:
-            os.close(parent)
-    raise OSError(errno.ELOOP, "a directory that could not be emptied")
+                    for x in os.listdir(sub):
+                        if _unlink(sub, x):
+                            continue
+                        os.close(open_tree(sub, x))        # ours to move: readable, writable
+                        os.rename(x, f".relay-rm-{secrets.token_hex(8)}", src_dir_fd=sub, dst_dir_fd=top)
+                        again = True
+                finally:
+                    os.close(sub)
+                os.rmdir(e, dir_fd=top)
+            if not again and not os.listdir(top):
+                break
+    finally:
+        os.close(top)
+    os.rmdir(name, dir_fd=dirfd)
+
+
+def _unlink(dirfd, name):
+    """Whether name in dirfd is gone: removed, or was already. False for a directory."""
+    try:
+        os.unlink(name, dir_fd=dirfd)
+    except FileNotFoundError:
+        pass
+    except (IsADirectoryError, PermissionError):
+        if not stat.S_ISDIR(os.stat(name, dir_fd=dirfd, follow_symlinks=False).st_mode):
+            raise
+        return False
+    return True
 
 
 def sweep(dstfd):
@@ -387,7 +409,10 @@ def cmd_move(a):
                 # A write in progress stays for the next pass. Not for ever: one whose last change
                 # (ctime: its writer can't set it back) is an hour old goes, as does one over the
                 # cap, and any past the first few.
-                st = os.stat(n, dir_fd=src, follow_symlinks=False)
+                try:
+                    st = os.stat(n, dir_fd=src, follow_symlinks=False)
+                except FileNotFoundError:
+                    continue
                 dots += 1
                 if stat.S_ISREG(st.st_mode) and st.st_size <= a.cap and dots <= DOT_MAX and time.time() - st.st_ctime <= STALE_TMP:
                     continue
@@ -402,8 +427,6 @@ def cmd_move(a):
             except (Refused, Missing, Taken):
                 dropped += 1
             remove(src, n)
-        except FileNotFoundError:
-            pass
         except OSError:           # this one could not be moved or removed: the rest still are
             failed += 1
     if dropped:

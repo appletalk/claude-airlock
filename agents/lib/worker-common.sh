@@ -45,12 +45,11 @@ mkdir -p "$STATE" "$WS"
 # step left in out/, and this worker's own log, are this user's.
 # (with its subordinate ids: whatever the runtime, a box's processes run as this user or as one
 # of those, and nobody else has them).
-ME="$(id -u)$(awk -F: -v u="$(id -un)" '$1 == u && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ { printf ",%d-%d", $2, $2 + $3 - 1 }' /etc/subuid 2>/dev/null)"
-if [ -n "${AGENTS_WEB_TEST_UID:-}" ]; then U_AGENT=$AGENTS_WEB_TEST_UID U_OP=$AGENTS_WEB_TEST_UID U_WEB=$AGENTS_WEB_TEST_UID   # tests: one uid plays every user
-else
-    U_AGENT=$AGENTS_AGENT_UID U_WEB=$AGENTS_WEB_UID
-    U_OP="$(id -u "$AGENTS_OPERATOR")" || { echo "$WORKER: no user $AGENTS_OPERATOR; nothing runs" >&2; exit 1; }
-fi
+ME="$(id -u)$(awk -F: -v u="$(id -un)" -v n="$(id -u)" '($1 == u || $1 == n) && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ { printf ",%d-%d", $2, $2 + $3 - 1 }' /etc/subuid 2>/dev/null)"
+U_AGENT=${AGENTS_AGENT_UID:-} U_WEB=${AGENTS_WEB_UID:-}
+U_OP="${AGENTS_OPERATOR_UID:-$(id -u "$AGENTS_OPERATOR" 2>/dev/null)}"   # (an env file from before it carried the uid)
+[[ "$U_AGENT" =~ ^[0-9]+$ && "$U_WEB" =~ ^[0-9]+$ && "$U_OP" =~ ^[0-9]+$ ]] \
+    || { echo "$WORKER: the site's env names no uid for $AGENTS_AGENT, $AGENTS_WEB or $AGENTS_OPERATOR (sudo airlock-agents-apply --confirm renders it); nothing runs" >&2; exit 1; }
 owners_of() {  # owners_of <queue dir>: the uids that write it
     case "$1" in
         requests) echo "$U_AGENT,$U_OP" ;;

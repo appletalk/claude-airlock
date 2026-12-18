@@ -256,6 +256,7 @@ render_env() {
     cat <<EOF
 # Rendered by airlock-agents-apply from $ETC/agents.conf. Edit that file, not this.
 AGENTS_OPERATOR=$OPERATOR
+AGENTS_OPERATOR_UID=${OP_UID:-$(getent passwd "$OPERATOR" | cut -d: -f3 || true)}
 AGENTS_COMMAND=$COMMAND
 AGENTS_AGENT=$AGENT
 AGENTS_AGENT_UID=${UID_OF[agent]}
@@ -1859,11 +1860,12 @@ if [ "$WEB_ON" = 1 ] && [ -f "$ROOT$ETC/$AGENT.conf" ] && ! grep -q "^AIRLOCK_EX
     pause "$ETC/$AGENT.conf doesn't mount $AGENT's queue directories, so $AGENT can't ask: set AIRLOCK_EXTRA_MOUNTS=\"$QUEUE/box/$AGENT/requests:rw $QUEUE/box/$AGENT/answers:ro $QUEUE/lib:ro\""
 fi
 # And nothing in it still hands its boxes the queue itself or the operator's drop dir (a config
-# from before boxes had directories of their own, or one moved only in part): any line that
-# isn't a comment and names one of those directories.
+# from before boxes had directories of their own, or one moved only in part): any line, less
+# its comment, that names one of those directories as a whole path (whatever stands before or
+# after it: a quote, a tab, a colon, a semicolon).
 if [ -f "$ROOT$ETC/$AGENT.conf" ]; then
     old="$INBOX/pastes"; [ "$WEB_ON" = 0 ] || old="$old|$QUEUE/(requests|held|decisions|reports|answers|quarantine|log)"
-    if grep -Eq "(^|[=\"' ])($old)(/|[:\"' ]|\$)" < <(grep -Ev '^[[:space:]]*(#|$)' "$ROOT$ETC/$AGENT.conf"); then
+    if grep -Eq "(^|[^[:alnum:]_./-])($old)(/|[^[:alnum:]_./-]|\$)" < <(sed -E 's/(^|[[:space:]])#.*$//' "$ROOT$ETC/$AGENT.conf"); then
         pause "$ETC/$AGENT.conf still names $INBOX/pastes${QUEUE:+ or a directory of the queue itself ($QUEUE/requests, $QUEUE/answers, ...)}, which $AGENT's boxes no longer mount: its boxes get its own copies, AIRLOCK_PASTE_DIR=$INBOX/box/pastes${QUEUE:+ and $QUEUE/box/$AGENT/requests:rw $QUEUE/box/$AGENT/answers:ro} (its relay unit keeps them)"
     fi
 fi

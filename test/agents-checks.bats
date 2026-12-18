@@ -171,13 +171,19 @@ EOF
     for old in 'AIRLOCK_PASTE_DIR=/srv/agent-inbox/pastes' 'export AIRLOCK_PASTE_DIR="/srv/agent-inbox/pastes"' '  AIRLOCK_PASTE_DIR=/srv/agent-inbox/pastes/' \
                'AIRLOCK_EXTRA_MOUNTS="/srv/agent-web/box/agent/requests:rw /srv/agent-web/answers:ro /srv/agent-web/lib:ro"' \
                'AIRLOCK_EXTRA_MOUNTS="$AIRLOCK_EXTRA_MOUNTS /srv/agent-web/requests:rw"' 'AIRLOCK_EXTRA_MOUNTS="/srv/agent-inbox/pastes:ro"' \
-               'AIRLOCK_EXTRA_MOUNTS="/srv/agent-web/log/agent-web:ro"'; do
+               'AIRLOCK_EXTRA_MOUNTS="/srv/agent-web/log/agent-web:ro"' \
+               "$(printf 'AIRLOCK_EXTRA_MOUNTS="$AIRLOCK_EXTRA_MOUNTS\n\t/srv/agent-web/answers:ro"')" \
+               "$(printf 'AIRLOCK_EXTRA_MOUNTS="$AIRLOCK_EXTRA_MOUNTS\t/srv/agent-web/requests:rw"')" \
+               'AIRLOCK_PASTE_DIR=/srv/agent-inbox/pastes; true' 'AIRLOCK_PASTE_DIR=$(echo /srv/agent-inbox/pastes)' \
+               'AIRLOCK_PASTE_DIR=/srv/agent-inbox/pastes # the old one'; do
         printf '%s\n' "$new" "$old" > "$E/agent.conf"
         run "$P" --confirm
         [ "$status" -eq 1 ] && [[ "$output" == *"paused, nothing changed"*"which agent's boxes no longer mount"*"AIRLOCK_PASTE_DIR=/srv/agent-inbox/box/pastes"* ]] || { echo "$old: $output"; return 1; }
     done
     # the new layout alone goes through, the old paths in comments or as part of the new ones too
-    printf '%s\n' "$new" 'AIRLOCK_PASTE_DIR=/srv/agent-inbox/box/pastes' '# was: AIRLOCK_PASTE_DIR=/srv/agent-inbox/pastes' '  # /srv/agent-web/requests:rw' > "$E/agent.conf"
+    printf '%s\n' "$new" 'AIRLOCK_PASTE_DIR=/srv/agent-inbox/box/pastes   # not /srv/agent-inbox/pastes any more' \
+        '# was: AIRLOCK_PASTE_DIR=/srv/agent-inbox/pastes' '  # /srv/agent-web/requests:rw' \
+        'AIRLOCK_BOX_CLAUDE_EXTRA=/srv/agent-inbox/pastes-notes.md' 'X=/data/srv/agent-web/requests-old' > "$E/agent.conf"
     run "$P" --confirm
     [[ "$output" != *"paused"* ]] || { echo "$output"; return 1; }
 }

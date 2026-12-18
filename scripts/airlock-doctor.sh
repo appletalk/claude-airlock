@@ -49,10 +49,15 @@ if [ -f "$CONFIG_FILE" ]; then
     # shellcheck disable=SC1090
     { source "$CONFIG_FILE"; } >/dev/null 2>&1
     trap - EXIT
-    # (the host directories every box gets, for the gVisor check below: each on one line, the
-    # mounts' own line breaks as spaces; the environment's stand when the config sets none)
-    printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\nend\n' "$AIRLOCK_PODMAN_NETWORK" "$AIRLOCK_DNS" "$AIRLOCK_EGRESS_MODE" "$AIRLOCK_EGRESS_PROXY" "$AIRLOCK_RUNTIME" "$AIRLOCK_RUNSC" \
-      "$(printf '%s' "${AIRLOCK_PASTE_DIR:-}" | tr '\n' ' ')" "$(printf '%s' "${AIRLOCK_EXTRA_MOUNTS:-}" | tr '\n' ' ')"
+    # (the host directories every box gets, for the gVisor check below. Through `airlock doctor`
+    # only the config's extra mounts are seen: the launcher keeps the launching environment's
+    # to itself, and adds them at a launch.)
+    # (one value a line: a line break inside one would shift every value after it)
+    for _v in "$AIRLOCK_PODMAN_NETWORK" "$AIRLOCK_DNS" "$AIRLOCK_EGRESS_MODE" "$AIRLOCK_EGRESS_PROXY" "$AIRLOCK_RUNTIME" "$AIRLOCK_RUNSC" \
+              "${AIRLOCK_PASTE_DIR:-}" "${AIRLOCK_EXTRA_MOUNTS:-}"; do
+      printf '%s\n' "$(printf '%s' "$_v" | tr '\n' ' ')"
+    done
+    printf 'end\n'
   )"
   if [ "${_cfg##*$'\n'}" = end ]; then
     { IFS= read -r PODMAN_NETWORK; IFS= read -r AIRLOCK_DNS; IFS= read -r EGRESS_MODE; IFS= read -r EGRESS_PROXY
@@ -137,13 +142,11 @@ fi
 # Directories other accounts write (a paste drop box, extra mounts, what lib/relay-copy copies
 # from): the checks on them refuse hard-linked files, and a link count can be raced. What holds
 # is the kernel's rule that an account links only files it could read and write anyway.
-if [ -n "${AIRLOCK_PASTE_DIR:-}${AIRLOCK_EXTRA_MOUNTS:-}" ]; then
-  hdr "host directories handed to boxes"
-  if [ "$(cat /proc/sys/fs/protected_hardlinks 2>/dev/null || true)" = 1 ]; then
-    ok "fs.protected_hardlinks is 1: nobody can link a file they couldn't read and write into a shared directory"
-  else
-    bad "fs.protected_hardlinks is not 1: an account that writes a shared directory can hard-link another account's file into it (sysctl fs.protected_hardlinks=1)"
-  fi
+hdr "directories shared between accounts"
+if [ "$(cat /proc/sys/fs/protected_hardlinks 2>/dev/null || true)" = 1 ]; then
+  ok "fs.protected_hardlinks is 1: nobody can link a file they couldn't read and write into a shared directory"
+else
+  bad "fs.protected_hardlinks is not 1: an account that writes a shared directory can hard-link another account's file into it (sysctl fs.protected_hardlinks=1)"
 fi
 
 hdr "image"

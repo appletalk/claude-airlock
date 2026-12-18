@@ -985,9 +985,17 @@ S
 @test "queue drift is caught: an extra ACL entry, a lost sticky bit, a wrong group, a missing default entry, the inbox ACL" {
     fake_queue_state
     k() { printf '%s' "$R$1" | tr / _; }
-    for drift in extra sticky group default inbox; do
+    for drift in extra sticky group default inbox above-open above-root above-gone mounted-owner mounted-gone inbox-above inbox-copy; do
         fake_queue_state
         case $drift in
+            # what the boxes mount, and the dir above each (the user's own, 0700, exactly)
+            above-open)    echo "1101:1101:750" > "$STATS/$(k /srv/agent-web/box/agent-web)" ;;
+            above-root)    echo "0:1100:750" > "$STATS/$(k /srv/agent-web/box/agent)" ;;
+            above-gone)    rm "$STATS/$(k /srv/agent-web/box/agent-guard)"; rm -rf "$R/srv/agent-web/box/agent-guard" ;;
+            mounted-owner) echo "1100:1100:700" > "$STATS/$(k /srv/agent-web/box/agent-web/out)" ;;
+            mounted-gone)  rm "$STATS/$(k /srv/agent-web/box/agent/requests)"; rm -rf "$R/srv/agent-web/box/agent/requests" ;;
+            inbox-above)   echo "0:1100:750" > "$STATS/$(k /srv/agent-inbox/box)" ;;
+            inbox-copy)    echo "1000:1100:700" > "$STATS/$(k /srv/agent-inbox/box/pastes)" ;;
             extra)   echo "user:1100:r-x" >> "$ACLS/$(k /srv/agent-web/log)" ;;
             sticky)  echo "0:1100:2770" > "$STATS/$(k /srv/agent-web/requests)" ;;
             group)   echo "0:1101:2770" > "$STATS/$(k /srv/agent-web/answers)" ;;
@@ -997,7 +1005,21 @@ S
         run "$P" --check
         [ "$status" -eq 1 ] || { echo "$drift not caught: $output"; return 1; }
         [[ "$output" == *"drifted from the site file"* ]]
+        # the line of the tree that drifted is no longer "ok" (other steps here are always pending)
+        case $drift in
+            inbox*) ok_line="ok   /srv/agent-inbox root 0755" ;;
+            *)      ok_line="ok   /srv/agent-web: every dir root's" ;;
+        esac
+        [[ "$output" != *"$ok_line"* ]] || { echo "$drift: still reported ok"; return 1; }
+        rm -f "$ACLS/$(k /srv/agent-inbox/pastes)"               # (no a line renders that one again)
     done
+    # not drift: a mounted dir whose mode a box changed (its worker or relay puts it back before use)
+    fake_queue_state
+    echo "1101:1101:777" > "$STATS/$(k /srv/agent-web/box/agent-web/out)"
+    echo "1100:1100:777" > "$STATS/$(k /srv/agent-inbox/box/pastes)"
+    run "$P" --check
+    [[ "$output" == *"ok   /srv/agent-web: every dir root's"* ]] || { echo "$output"; return 1; }
+    [[ "$output" == *"ok   /srv/agent-inbox root 0755"* ]] || { echo "$output"; return 1; }
 }
 
 @test "a stray default entry on log/ (no defaults wanted, tmpfiles can't remove them there) is not drift" {

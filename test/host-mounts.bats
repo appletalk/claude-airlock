@@ -75,7 +75,7 @@ STUB
   refused "$Q/requests:rx" "needs :ro or :rw"
   printf '3777 %s\n' "$Q/requests" >> "$FM"; refused "$Q/requests:rw" "world-writable"; sed -i '$d' "$FM"
   printf '4242 %s\n' "$Q/answers" >> "$FO"; refused "$Q/answers:ro" "must be root's or yours"; sed -i '$d' "$FO"
-  printf '4242 %s\n' "$Q" >> "$FO"; refused "$Q/answers:ro" "must be root's, or, right above it, yours and closed to everyone else (0700), so the directory's owner cannot swap it"; sed -i '$d' "$FO"
+  printf '4242 %s\n' "$Q" >> "$FO"; refused "$Q/answers:ro" "must be root's, or, right above it and outside your home, yours and closed to everyone else (0700), so the directory's owner cannot swap it"; sed -i '$d' "$FO"
   printf '775 %s\n' "$Q" >> "$FM"; refused "$Q/answers:ro" "group/world-writable"; sed -i '$d' "$FM"
   refused "/etc:ro" "system directory"
   ln -s "$Q/answers" "$T/link"; refused "$T/link:ro" "is not its real path"
@@ -501,7 +501,7 @@ mdfile() {  # mdfile <path> <text> [owner] [mode]
   if engine_args | grep -q -- "^$B/answers:"; then echo "answers mounted under another account's directory"; return 1; fi
   setowner "$(id -u)"; setmode 750; : > "$ENGINE_ARGS_FILE"; run _launch "$p"
   if engine_args | grep -q -- "^$B/answers:"; then echo "answers mounted under a group-readable directory of ours"; return 1; fi
-  [[ "$output" == *"must be root's, or, right above it, yours and closed to everyone else"* ]] || { echo "$output"; return 1; }
+  [[ "$output" == *"must be root's, or, right above it and outside your home, yours and closed to everyone else"* ]] || { echo "$output"; return 1; }
   # and only right above: a directory of ours further up is refused as before
   setmode 700; printf '%s %s\n' "$(id -u)" "$Q/box" >> "$FO"; printf '700 %s\n' "$Q/box" >> "$FM"
   : > "$ENGINE_ARGS_FILE"; run _launch "$p"
@@ -547,4 +547,21 @@ mdfile() {  # mdfile <path> <text> [owner] [mode]
   engine_args | grep -qx -- "$Q/requests:$Q/requests:rw$HB"
   engine_args | grep -qx -- "$Q/pub:$Q/pub:rw$HB"
   engine_args | grep -qx -- "$Q/drop:$Q/drop:ro$HB"
+}
+
+# The directory above may be the account's own only outside its home: the home tree is where
+# boxes get their workspaces and shares, so a box could hold that directory and swap what is in it.
+@test "extra mounts and the paste dir: a directory of ours right above is never accepted inside our home, closed or not" {
+  p="$(mkproj emhome)"
+  h="$(readlink -f "$AIRLOCK_HOME")"; chmod 700 "$h"; mkdir -p "$h/bin" "$h/own/drop"; chmod 700 "$h/bin" "$h/own" "$h/own/drop"
+  for d in "$h/bin" "$h/own/drop"; do
+    printf 'AIRLOCK_EXTRA_MOUNTS="%s:rw"\n' "$d" > "$CFG"; : > "$ENGINE_ARGS_FILE"; run _launch "$p"
+    if engine_args | grep -q -- "^$d:"; then echo "$d mounted"; return 1; fi
+    [[ "$output" == *"NOT mounting AIRLOCK_EXTRA_MOUNTS entry '$d:rw'"* ]] || { echo "$output"; return 1; }
+    printf 'AIRLOCK_EXTRA_MOUNTS="%s:ro"\n' "$d" > "$CFG"; : > "$ENGINE_ARGS_FILE"; run _launch "$p"
+    if engine_args | grep -q -- "^$d:"; then echo "$d mounted read-only"; return 1; fi
+    printf 'AIRLOCK_PASTE_DIR=%s\n' "$d" > "$CFG"; : > "$ENGINE_ARGS_FILE"; run _launch "$p"
+    if engine_args | grep -q -- "^$d:"; then echo "$d mounted as the paste dir"; return 1; fi
+    [[ "$output" == *"NOT mounting AIRLOCK_PASTE_DIR"* ]] || { echo "$output"; return 1; }
+  done
 }

@@ -14,9 +14,13 @@ setup() {
   cat > "$STUBBIN/stat" <<'STUB'
 #!/usr/bin/env bash
 if [ "$1" = -f ] && [ -n "${FAKE_FSTYPE:-}" ]; then echo "$FAKE_FSTYPE"; exit 0; fi
-if [ "$1" = -c ] && [ "$2" = %u ] && [ -s "${FAKE_OWNERS:-}" ]; then
+if [ "$1" = -c ] && [ "$2" = %a ] && [ -s "${FAKE_OWNERS:-}.modes" ]; then
+  m="$(awk -v p="$3" '{ q = $0; sub(/^[^ ]+ /, "", q) } q == p { m = $1 } END { print m }' "$FAKE_OWNERS.modes")"
+  [ -n "$m" ] && { echo "$m"; exit 0; }
+fi
+if [ "$1" = -c ] && { [ "$2" = %u ] || [ "$2" = %u:%g ]; } && [ -s "${FAKE_OWNERS:-}" ]; then
   u="$(awk -v p="$3" '{ q = $0; sub(/^[^ ]+ /, "", q) } q == p { u = $1 } END { print u }' "$FAKE_OWNERS")"
-  [ -n "$u" ] && { echo "$u"; exit 0; }
+  [ -n "$u" ] && { if [ "$2" = %u ]; then echo "$u"; else echo "$u:$u"; fi; exit 0; }
 fi
 exec /usr/bin/stat "$@"
 STUB
@@ -227,4 +231,28 @@ refused_with() {  # refused_with <text>
   TEST_RUNTIME=runsc run _launch "$p"
   launched || { echo "$output"; return 1; }
   before_run | grep -qx -- "$TEST_RUNSC" || { before_run; return 1; }
+}
+
+# What a gVisor box can do with a host directory decides how it is mounted (docs/gvisor.md): its
+# account's own read-write as asked; root's that everyone may read read-only, though asked
+# read-write; one it couldn't open not at all.
+@test "runsc: extra mounts reach the engine by what the box can do with them: ours read-write, root's readable one read-only, a closed one not at all" {
+  p="$(mkproj rmnt)"
+  Q="$(readlink -f "$BATS_TEST_TMPDIR")/r/a/q"; W="$Q/box/$(id -un)"
+  mkdir -p "$W/requests" "$Q/pub" "$Q/closed"; chmod 755 "$Q" "$Q/box" "$Q/pub"; chmod 750 "$Q/closed"; chmod 700 "$W" "$W/requests"
+  rootdirs "$Q/pub"; owns 0 "$Q/closed"; owns 0 "$Q/box"
+  # the directories above as /srv's would be: root's and closed to writers (the tmpdir's are open)
+  d="$(dirname "$Q")"; while :; do printf '755 %s\n' "$d" >> "$FAKE_OWNERS.modes"; [ "$d" = / ] && break; d="$(dirname "$d")"; done
+  TEST_RUNTIME=runsc AIRLOCK_EXTRA_MOUNTS="$W/requests:rw $Q/pub:rw $Q/closed:ro" run _launch "$p"
+  launched || { echo "$output"; return 1; }
+  has_arg "$W/requests:$W/requests:rw,nosuid,nodev" || { echo "$output"; engine_args | grep "$Q"; return 1; }
+  has_arg "$Q/pub:$Q/pub:ro,nosuid,nodev" || { echo "$output"; engine_args | grep "$Q"; return 1; }
+  if engine_args | grep -q -- "^$Q/closed:"; then echo "the closed directory was mounted"; return 1; fi
+  [[ "$output" == *"entry '$Q/pub:rw' is mounted read-only"* ]]
+  [[ "$output" == *"NOT mounting AIRLOCK_EXTRA_MOUNTS entry '$Q/closed:ro': under gVisor"* ]]
+  # without gVisor: as asked, all three
+  : > "$ENGINE_ARGS_FILE"
+  AIRLOCK_EXTRA_MOUNTS="$W/requests:rw $Q/pub:rw $Q/closed:ro" run _launch "$p"
+  has_arg "$Q/pub:$Q/pub:rw,nosuid,nodev" || { echo "$output"; return 1; }
+  has_arg "$Q/closed:$Q/closed:ro,nosuid,nodev" || { echo "$output"; return 1; }
 }

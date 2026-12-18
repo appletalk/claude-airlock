@@ -54,6 +54,9 @@ box (a host-side script running one box for one task); both lists apply. Never f
 AIRLOCK_EXTRA_MOUNTS="/srv/queue/requests:rw /srv/queue/answers:ro"
 ```
 
+(As written this suits the default runtime, where a group grant reaches the box. For a setup
+that also runs under gVisor, name directories the account owns: see the end of this section.)
+
 Each entry must be:
 
 - its real path;

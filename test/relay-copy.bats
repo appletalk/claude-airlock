@@ -72,7 +72,7 @@ sys.exit(rc.main(["relay-copy"] + sys.argv[2:]))' "$REPO/lib/relay-copy" "${@:2}
 
 @test "file: the source and destination directories themselves may not be links" {
     echo x > "$S/a"; ln -s "$S" "$T/slink"; ln -s "$D" "$T/dlink"
-    run rc file "$T/slink" a "$D"; [ "$status" -eq 2 ]
+    run rc file "$T/slink" a "$D"; [ "$status" -eq 5 ]
     run rc file "$S" a "$T/dlink"; [ "$status" -eq 5 ]
     [ -z "$(ls -A "$D")" ]
 }
@@ -165,7 +165,7 @@ PY
     run rc mirror "$T/nosuch" "$D"; [ "$status" -eq 3 ]; [ "$(cat "$D/a")" = keep ]
     mkdir "$S/closed"; chmod 000 "$S/closed"
     run rc mirror "$S/closed" "$D"; chmod 700 "$S/closed"
-    [ "$status" -eq 2 ]; [ "$(cat "$D/a")" = keep ]
+    [ "$status" -eq 5 ]; [ "$(cat "$D/a")" = keep ]
 }
 
 @test "move: each plain file moves once; what is already there, or isn't a plain file under the cap, is dropped; the source ends empty" {
@@ -220,9 +220,10 @@ PY
 relay_env() {
     export AIRLOCK_AGENTS_ENV="$T/agents.env" AGENTS_WEB_COPY="$REPO/lib/relay-copy"
     I="$T/inbox"; Q="$T/q"; B="$Q/box/agent"
-    printf '%s\n' AGENTS_OPERATOR=alice AGENTS_AGENT=agent "AGENTS_INBOX=$I" "AGENTS_QUEUE=${1-$Q}" > "$AIRLOCK_AGENTS_ENV"
+    # (the operator's and the guard's uid are ours here, unless a test says otherwise)
+    printf '%s\n' AGENTS_OPERATOR=alice "AGENTS_OPERATOR_UID=${RELAY_OP_UID:-$(id -u)}" AGENTS_AGENT=agent \
+        "AGENTS_GUARD_UID=${RELAY_GUARD_UID:-$(id -u)}" "AGENTS_INBOX=$I" "AGENTS_QUEUE=${1-$Q}" > "$AIRLOCK_AGENTS_ENV"
     mkdir -p "$I/pastes" "$I/box/pastes" "$Q/requests" "$Q/answers" "$B/requests" "$B/answers"
-    export AGENTS_WEB_TEST_UID="$(id -u)"                         # one uid plays every user here
     relay() { bash "$REPO/agents/lib/agent-relay"; }
 }
 
@@ -341,16 +342,19 @@ rc.os.fstat = lambda fd: St(real(fd))' --owner "$me" file "$S" h "$D"
     [ "$status" -eq 10 ] || { echo "$status $output"; return 1; }
     [ -z "$(ls -A "$S")" ] || { ls -la "$S"; return 1; }
     [ "$(ls -A "$D" | sort | tr '\n' ,)" = "$A.json,$B.json," ]
-    # one that can't be removed at all is counted, the rest still move, and the exit says so (5)
-    echo qc > "$S/20261021T120002Z-cccccc.json"; echo junk > "$S/aaa"
-    run pyrc 'real = rc.remove
+    # one that can't be removed at all is counted, the entries before and after it still move,
+    # and the exit says so (5)
+    echo q1 > "$S/20261021T120002Z-cccccc.json"; echo junk > "$S/20261021T120005Z-bad"; echo q9 > "$S/20261021T120009Z-dddddd.json"
+    run pyrc 'real, ls = rc.remove, rc.os.listdir
 def remove(dirfd, name):
-    if name == "aaa": raise PermissionError(13, "Permission denied")
+    if name.endswith("-bad"): raise PermissionError(13, "Permission denied")
     return real(dirfd, name)
-rc.remove = remove' move "$S" "$D"
+rc.remove = remove
+rc.os.listdir = lambda fd: sorted(ls(fd))' --match '[0-9TZ-]+[0-9a-f]{6}\.json' move "$S" "$D"
     [ "$status" -eq 5 ] || { echo "$status $output"; return 1; }
     [ -f "$D/20261021T120002Z-cccccc.json" ]
-    [ "$(ls -A "$S")" = aaa ]
+    [ -f "$D/20261021T120009Z-dddddd.json" ]
+    [ "$(ls -A "$S")" = 20261021T120005Z-bad ]
 }
 
 @test "mirror: a long name in another script is copied like any other; one file that can't be written doesn't stop the rest or the removals" {
@@ -486,12 +490,97 @@ PY
 @test "agent-relay: only the operator's pastes, the guard's answers and its own questions are taken" {
     relay_env; ID=20261021T120000Z-a1b2c3
     echo png > "$I/pastes/a.png"; echo answer > "$Q/answers/$ID.md"; echo '{}' > "$B/requests/$ID.json"
-    AGENTS_WEB_TEST_UID=4242 run relay                               # every file here is someone else's now
+    RELAY_OP_UID=4242 RELAY_GUARD_UID=4242 relay_env                 # the pastes and answers here are nobody's it knows
+    run relay
     [ "$status" -eq 0 ] || { echo "$status $output"; return 1; }
     [ -z "$(ls -A "$I/box/pastes")" ]
     [ -z "$(ls -A "$B/answers")" ]
     [ -f "$Q/requests/$ID.json" ]                                    # its own questions go by its real uid: moved
-    run relay; [ "$status" -eq 0 ]
+    relay_env; run relay; [ "$status" -eq 0 ]
     [ -f "$I/box/pastes/a.png" ]
     [ -f "$B/answers/$ID.md" ]
+}
+
+@test "move: a directory chain thousands deep goes in linear time; one that keeps growing ends the entry, not the pass" {
+    python3 -I -c 'import os, sys
+os.chdir(sys.argv[1]); os.mkdir("deep"); os.chdir("deep")
+for _ in range(8000): os.mkdir("d"); os.chdir("d")
+open("f", "w").close()' "$S"
+    echo q > "$S/20261021T120000Z-a1b2c3.json"
+    run bash -c "ulimit -n 32; timeout 30 python3 -I '$REPO/lib/relay-copy' move '$S' '$D'"
+    [ "$status" -eq 10 ] || { echo "$status $output"; return 1; }
+    [ -z "$(ls -A "$S")" ]
+    [ -f "$D/20261021T120000Z-a1b2c3.json" ]
+    # no time left for a tree (as one that grows faster than it is emptied): that entry fails, the question still moves
+    mkdir -p "$S/grow/a/b"; echo q > "$S/20261021T120001Z-bbbbbb.json"
+    run pyrc 'rc.TREE_SECONDS = -1' move "$S" "$D"
+    [ "$status" -eq 5 ] || { echo "$status $output"; return 1; }
+    [ -f "$D/20261021T120001Z-bbbbbb.json" ]
+    run rc move "$S" "$D"; [ "$status" -eq 10 ]
+    [ -z "$(ls -A "$S")" ]
+}
+
+@test "removal follows nothing and never reads a failure as done: a link inside a tree, a closed tree, no /proc" {
+    mkdir -p "$T/outside/keep" "$S/t/sub"; echo secret > "$T/outside/keep/f"; chmod 500 "$T/outside"
+    ln -s "$T/outside" "$S/t/link"; ln -s "$T/outside/keep" "$S/t/sub/link2"; chmod 000 "$S/t/sub"
+    run rc move "$S" "$D"; [ "$status" -eq 10 ] || { echo "$status $output"; return 1; }
+    [ -z "$(ls -A "$S")" ]
+    [ "$(cat "$T/outside/keep/f")" = secret ]
+    [ "$(stat -c %a "$T/outside")" = 500 ]
+    chmod 700 "$T/outside"
+    # where there is no /proc to reopen a directory through: the entry is not removed, and that is said (5), not "dropped"
+    mkdir "$S/dir"; echo x > "$S/dir/f"
+    run pyrc 'real_open, real_chmod = rc.os.open, rc.os.chmod
+def op(path, flags, mode=0o777, *, dir_fd=None):
+    if isinstance(path, str) and path.startswith("/proc/"): raise FileNotFoundError(2, "No such file or directory")
+    return real_open(path, flags, mode, dir_fd=dir_fd)
+def ch(path, mode, **kw):
+    if isinstance(path, str) and path.startswith("/proc/"): raise FileNotFoundError(2, "No such file or directory")
+    return real_chmod(path, mode, **kw)
+rc.os.open, rc.os.chmod = op, ch' move "$S" "$D"
+    [ "$status" -eq 5 ] || { echo "$status $output"; return 1; }
+    [ -f "$S/dir/f" ]
+}
+
+@test "leftovers of a killed copy are swept by every kind of copy, and only our own: move, dir; never another account's" {
+    stale=.relay-0123456789abcdef.tmp
+    mkdir "$T/q" "$T/dd" "$S/r"; echo x > "$S/r/f"; echo q > "$S/n"
+    : > "$T/q/$stale"; : > "$T/dd/$stale"; : > "$D/$stale"
+    run pyrc 'rc.STALE_TMP = -1' dir "$S" r "$T/dd"; [ "$status" -eq 0 ]
+    [ ! -e "$T/dd/$stale" ]
+    rm -rf "$S/r"
+    run pyrc 'rc.STALE_TMP = -1' move "$S" "$T/q"; [ "$status" -eq 10 ]
+    [ ! -e "$T/q/$stale" ]
+    # one that isn't ours (another writer of a shared destination left it): not ours to remove
+    echo x > "$S/a"
+    run pyrc 'rc.STALE_TMP = -1; rc.os.geteuid = lambda: 4242' file "$S" a "$D"; [ "$status" -eq 0 ]
+    [ -e "$D/$stale" ]
+}
+
+@test "dir: a directory that isn't its writer's is refused though its files are; --loop goes on after a pass that failed" {
+    mkdir "$S/r"; echo x > "$S/r/f"
+    run pyrc 'import stat as st_mod
+real = rc.os.fstat
+class St:
+    def __init__(self, st): self.st = st
+    def __getattr__(self, k): return 4242 if k == "st_uid" and st_mod.S_ISDIR(self.st.st_mode) else getattr(self.st, k)
+rc.os.fstat = lambda fd: St(real(fd))' --owner "$(id -u)" dir "$S" r "$D"
+    [ "$status" -eq 2 ] || { echo "$status $output"; return 1; }
+    [ ! -e "$D/r" ]
+    ( rc --loop 1 mirror "$T/later" "$D" 2>/dev/null & p=$!; sleep 1.5; mkdir "$T/later"; echo b > "$T/later/b"; sleep 2.5; kill "$p" ) 2>/dev/null
+    [ -f "$D/b" ]
+}
+
+@test "agent-relay: the answers come before the questions (nothing a box left in requests/ holds them up); no uid for the operator, no run" {
+    relay_env
+    printf 'import sys\nopen("%s", "a").write(" ".join(a for a in sys.argv[1:] if a in ("mirror", "move") or a.endswith(("/pastes", "/answers", "/requests"))) + "\\n")\n' "$T/order" > "$T/copylog"
+    AGENTS_WEB_COPY="$T/copylog" run relay; [ "$status" -eq 0 ]
+    [ "$(sed -n 1p "$T/order")" = "mirror $I/pastes $I/box/pastes" ]
+    [ "$(sed -n 2p "$T/order")" = "mirror $Q/answers $B/answers" ]
+    [ "$(sed -n 3p "$T/order")" = "move $B/requests $Q/requests" ]
+    sed -i '/^AGENTS_OPERATOR_UID=/d' "$AIRLOCK_AGENTS_ENV"; : > "$T/order"
+    AGENTS_WEB_COPY="$T/copylog" run relay
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"names no uid for alice"* ]]
+    [ ! -s "$T/order" ]
 }

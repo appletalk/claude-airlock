@@ -68,8 +68,8 @@ bits count. Inside, gVisor then checks owner, group and mode itself, without ACL
 So what another account hands a box is copied, on the host, into a directory the box's account
 owns:
 
-- The launcher leaves out a paste dir or extra mount that is someone else's and not
-  world-readable, and says so, instead of mounting a directory the box can't open; a `:rw`
+- The launcher leaves out a paste dir or extra mount that is someone else's and that not
+  everyone may read and enter, and says so, instead of mounting a directory the box can't open; a `:rw`
   mount that isn't the account's own is mounted read-only. `airlock doctor` reports the same.
 - `lib/relay-copy` is the copy: `mirror` keeps a directory of yours the same as someone else's,
   `move` hands files on, and both take only regular files under a cap, with `--owner` only
