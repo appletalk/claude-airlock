@@ -111,9 +111,9 @@ load agents-helper
     grep -qE '^d /srv/agent-inbox +0755 root +root ' "$f"
     grep -qE '^D /srv/agent-inbox/pastes +2750 alice 1100 1d$' "$f"
     grep -qE '^D /srv/agent-inbox/airlock +2750 alice 1100 1d$' "$f"
-    # the agent's own copy of the pastes, which its boxes mount: its alone, under a root-owned dir
-    # closed to others; emptied at boot (the relay fills it again from pastes/)
-    grep -qE '^d /srv/agent-inbox/box +0750 root 1100 -$' "$f"
+    # the agent's own copy of the pastes, which its boxes mount: its alone, in a dir of its own
+    # closed to everyone else; emptied at boot (the relay fills it again from pastes/)
+    grep -qE '^d /srv/agent-inbox/box +0700 1100 1100 -$' "$f"
     grep -qE '^D /srv/agent-inbox/box/pastes +0700 1100 1100 -$' "$f"
 }
 
@@ -1121,12 +1121,12 @@ for d in dirs:
     if parent in dirs and any("w" in (can(u, parent) or set()) for u in users) and not dirs[parent]["mode"] & 0o1000:
         bad.append(f"{parent} holds {d} but isn't sticky")
 # What the boxes mount: each user's own dirs (no group, no ACL: a box reaches only what its user
-# owns), each under a root-owned dir closed to everyone but that user, so a box that chmods its own
-# dir open opens it to nobody. No a line names them.
+# owns), each in a dir that is the user's too and closed to everyone else, which no box mounts:
+# a box that chmods the dir it has open opens it to nobody. No a line names them.
 B = "/srv/agent-web/box"
 want_box = {B: (0o755, "root", "root")}
 for u, (uid, _) in (("agent", users["agent"]), ("agent-web", users["agent-web"]), ("agent-guard", users["agent-guard"])):
-    want_box[f"{B}/{u}"] = (0o750, "root", uid)
+    want_box[f"{B}/{u}"] = (0o700, uid, uid)
     for d in (("requests", "answers") if u == "agent" else ("in", "out")):
         want_box[f"{B}/{u}/{d}"] = (0o700, uid, uid)
 if box != want_box: bad.append(f"box dirs: {box}, want {want_box}")
@@ -1316,7 +1316,7 @@ S
 
 @test "agent-web.conf: owners root (but each user's own dirs under box/), records aged out after 30 days, ids by number except alice" {
     f="$RENDER/etc/tmpfiles.d/airlock-agents-queue.conf"
-    awk '$1 == "d" && $4 != "root" && $2 !~ "^/srv/agent-web/box/[a-z-]+/[a-z]+$" { print "owner not root: " $0; bad = 1 } END { exit bad }' "$f"
+    awk '$1 == "d" && $4 != "root" && $2 !~ "^/srv/agent-web/box/[a-z-]+(/[a-z]+)?$" { print "owner not root: " $0; bad = 1 } END { exit bad }' "$f"
     awk '$1 == "d" && $2 != "/srv/agent-web" && $2 != "/srv/agent-web/log" && $2 != "/srv/agent-web/lib" && $2 !~ "^/srv/agent-web/box" && $6 != "30d" { print "no 30d: " $0; bad = 1 } END { exit bad }' "$f"
     # the box dirs hold nothing of their own to age: copies and one step's files
     awk '$1 == "d" && $2 ~ "^/srv/agent-web/box" && $6 != "-" { print "aged: " $0; bad = 1 } END { exit bad }' "$f"

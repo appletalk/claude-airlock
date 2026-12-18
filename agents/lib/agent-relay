@@ -26,8 +26,21 @@ QUEUE="${AGENTS_WEB_QUEUE:-${AGENTS_QUEUE:-}}"
 export PATH=/usr/local/bin:/usr/bin
 ID='[0-9]{8}T[0-9]{6}Z-[0-9a-f]{6}'
 PASTE_CAP=$((100 * 1024 * 1024))    # a screenshot is a few MB; a larger file is left out, and said
-REQUEST_CAP=16384                   # agent_web.py's
+REQUEST_CAP=$((1024 * 1024))        # far over what the check accepts (16 KiB): a question that is
+                                    # too long still reaches it and fails there, where the operator sees it
 ANSWER_CAP=$((1024 * 1024))         # web.py's
+
+# Whose files are taken from each source (checked on the open file: a hard link to someone
+# else's file keeps that owner): the operator's pastes, the guard's answers, this user's own
+# questions.
+# (with its subordinate ids: whatever the runtime, a box's processes run as this user or as one
+# of those).
+ME="$(id -u)$(awk -F: -v u="$(id -un)" '$1 == u && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ { printf ",%d-%d", $2, $2 + $3 - 1 }' /etc/subuid 2>/dev/null)"
+if [ -n "${AGENTS_WEB_TEST_UID:-}" ]; then U_OP=$AGENTS_WEB_TEST_UID U_GUARD=$AGENTS_WEB_TEST_UID   # tests: one uid plays every user
+else
+    U_GUARD=${AGENTS_GUARD_UID:-}
+    U_OP="$(id -u "$AGENTS_OPERATOR")" || { echo "agent-relay: no user $AGENTS_OPERATOR; nothing runs" >&2; exit 1; }
+fi
 
 # One step. Its result: changed (another pass follows), failed (said, and the run fails), or neither.
 changed=0 failed=0
@@ -41,22 +54,26 @@ step() {  # step <what> <relay-copy arguments...>
     esac
 }
 # A directory of the agent's own that a box mounts: its alone again, whatever a box did to its
-# mode (requests/ is read-write there).
-own() { [ -d "$1" ] && [ ! -L "$1" ] && chmod 0700 "$1"; }
+# mode (requests/ is read-write there). Left alone when it already is (a chmod is a change the
+# watch would see).
+own() {
+    [ -d "$1" ] && [ ! -L "$1" ] || return 1
+    [ "$(stat -c %a "$1")" = 700 ] || chmod 0700 "$1"
+}
 
 # Until a pass changes nothing (what arrives while this runs doesn't start it again: the watch
 # fires only while it is stopped), at most 20 passes a run; the timer takes what is left.
 for _ in $(seq 20); do
     changed=0
     if own "$INBOX/box/pastes"; then
-        step "the pastes" --cap "$PASTE_CAP" --mode 600 mirror "$INBOX/pastes" "$INBOX/box/pastes"
-    else echo "agent-relay: no $INBOX/box/pastes (airlock-agents-apply makes it)" >&2; failed=1; fi
+        step "the pastes" --cap "$PASTE_CAP" --mode 600 --owner "$U_OP" mirror -- "$INBOX/pastes" "$INBOX/box/pastes"
+    else echo "agent-relay: no $INBOX/box/pastes, or not this user's to set (airlock-agents-apply makes it; after an upgrade its user manager must be restarted before it may write there)" >&2; failed=1; fi
     if [ -n "$QUEUE" ]; then
         box="$QUEUE/box/$AGENTS_AGENT"
         if own "$box/requests" && own "$box/answers"; then
-            step "the questions" --cap "$REQUEST_CAP" --match "$ID\\.json" move "$box/requests" "$QUEUE/requests"
-            step "the answers" --cap "$ANSWER_CAP" --mode 600 --match "$ID\\.md" mirror "$QUEUE/answers" "$box/answers"
-        else echo "agent-relay: no $box/requests and answers (airlock-agents-apply makes them)" >&2; failed=1; fi
+            step "the questions" --cap "$REQUEST_CAP" --owner "$ME" --match "$ID\\.json" move -- "$box/requests" "$QUEUE/requests"
+            step "the answers" --cap "$ANSWER_CAP" --mode 600 --owner "$U_GUARD" --match "$ID\\.md" mirror -- "$QUEUE/answers" "$box/answers"
+        else echo "agent-relay: no $box/requests and answers, or not this user's to set (airlock-agents-apply makes them; after an upgrade its user manager must be restarted before it may write there)" >&2; failed=1; fi
     fi
     [ "$changed" = 1 ] && [ "$failed" = 0 ] || break
 done

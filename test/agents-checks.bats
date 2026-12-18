@@ -166,10 +166,18 @@ EOF
     printf '%s\n' 'AIRLOCK_EXTRA_MOUNTS="/srv/agent-web/requests:rw /srv/agent-web/answers:ro /srv/agent-web/lib:ro"' > "$E/agent.conf"
     run "$P" --confirm
     [ "$status" -eq 1 ]; [[ "$output" == *"AIRLOCK_EXTRA_MOUNTS=\"/srv/agent-web/box/agent/requests:rw /srv/agent-web/box/agent/answers:ro /srv/agent-web/lib:ro\""* ]] || { echo "$output"; return 1; }
-    printf '%s\n' 'AIRLOCK_EXTRA_MOUNTS="/srv/agent-web/box/agent/requests:rw /srv/agent-web/box/agent/answers:ro /srv/agent-web/lib:ro"' 'AIRLOCK_PASTE_DIR=/srv/agent-inbox/pastes' > "$E/agent.conf"
-    run "$P" --confirm
-    [ "$status" -eq 1 ]; [[ "$output" == *"set AIRLOCK_PASTE_DIR=/srv/agent-inbox/box/pastes"* ]] || { echo "$output"; return 1; }
-    sed -i 's|^AIRLOCK_PASTE_DIR=.*|AIRLOCK_PASTE_DIR=/srv/agent-inbox/box/pastes|' "$E/agent.conf"
+    new='AIRLOCK_EXTRA_MOUNTS="/srv/agent-web/box/agent/requests:rw /srv/agent-web/box/agent/answers:ro /srv/agent-web/lib:ro"'
+    # ...and one moved only in part: any line still naming the queue itself or alice's paste dir
+    for old in 'AIRLOCK_PASTE_DIR=/srv/agent-inbox/pastes' 'export AIRLOCK_PASTE_DIR="/srv/agent-inbox/pastes"' '  AIRLOCK_PASTE_DIR=/srv/agent-inbox/pastes/' \
+               'AIRLOCK_EXTRA_MOUNTS="/srv/agent-web/box/agent/requests:rw /srv/agent-web/answers:ro /srv/agent-web/lib:ro"' \
+               'AIRLOCK_EXTRA_MOUNTS="$AIRLOCK_EXTRA_MOUNTS /srv/agent-web/requests:rw"' 'AIRLOCK_EXTRA_MOUNTS="/srv/agent-inbox/pastes:ro"' \
+               'AIRLOCK_EXTRA_MOUNTS="/srv/agent-web/log/agent-web:ro"'; do
+        printf '%s\n' "$new" "$old" > "$E/agent.conf"
+        run "$P" --confirm
+        [ "$status" -eq 1 ] && [[ "$output" == *"paused, nothing changed"*"which agent's boxes no longer mount"*"AIRLOCK_PASTE_DIR=/srv/agent-inbox/box/pastes"* ]] || { echo "$old: $output"; return 1; }
+    done
+    # the new layout alone goes through, the old paths in comments or as part of the new ones too
+    printf '%s\n' "$new" 'AIRLOCK_PASTE_DIR=/srv/agent-inbox/box/pastes' '# was: AIRLOCK_PASTE_DIR=/srv/agent-inbox/pastes' '  # /srv/agent-web/requests:rw' > "$E/agent.conf"
     run "$P" --confirm
     [[ "$output" != *"paused"* ]] || { echo "$output"; return 1; }
 }

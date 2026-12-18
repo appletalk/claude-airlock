@@ -12,47 +12,68 @@
 #   relay-copy mirror SRC_DIR DST_DIR                    DST_DIR holds what SRC_DIR holds, no more
 #   relay-copy move   SRC_DIR DST_DIR                    every file moves; SRC_DIR is left empty
 #
-#   --cap BYTES    the largest file taken (default 1 MiB)
-#   --match REGEX  the names taken (the whole name; mirror and move, and the files of dir)
-#   --mode OCTAL   the mode of each copy (default 640; a copied directory gets its x bits too)
-#   --loop SECONDS mirror or move again every SECONDS, forever (for hosts without a path unit)
+#   --cap BYTES      the largest file taken (default 1 MiB)
+#   --owner UID,...  whose files are taken: the accounts that write SRC_DIR (default: any); a
+#                    range FIRST-LAST too (an account's subordinate ids, for what its boxes wrote)
+#   --match REGEX    the names taken (the whole name; mirror and move, and the files of dir)
+#   --mode OCTAL     the mode of each copy (default 640; a copied directory gets its x bits too)
+#   --loop SECONDS   mirror or move again every SECONDS, forever (for hosts without a path unit)
 #
 # Exit: 0 done (mirror, move: nothing to do), 10 mirror or move changed something, 3 the source
-# isn't there, 4 the destination name is taken (never replaced without --replace), 2 refused or
-# failed. Messages carry counts, never the names of files that were refused (a name is text its
-# writer chose).
+# isn't there, 4 the destination name is taken (never replaced without --replace), 2 the source
+# was refused for what it is (not a plain file, not its writer's, over the cap, a directory
+# holding something else), 5 it could not be done for any other reason (the destination, the
+# arguments, an I/O error; for mirror and move: after the rest was done). What the source's
+# writer can cause in file and dir is 2 or 3, never 5. Messages carry counts, never the names of
+# files that were refused (a name is text its writer chose).
 #
 # The rules, the same for every copy:
 #   - the source and destination directories are opened once (no link as the last step) and
 #     everything else is opened relative to them, by a single name;
-#   - a source must be a regular file with one link, opened without following a link and without
-#     blocking (a FIFO can't hold the copy), checked on the open descriptor, not on the path;
+#   - a source must be a regular file, opened without following a link and without blocking (a
+#     FIFO can't hold the copy), and every check is made on the open descriptor, never on the
+#     path: its type, its size, and with --owner its owner, which is what keeps a file of
+#     someone else's out (a hard link to it carries its owner, and nothing its linker does
+#     changes that);
+#   - a source with more than one link is refused too, but that is a second line only: the
+#     count can be raced (link, open, unlink). The kernel's fs.protected_hardlinks (1 by
+#     default; `airlock doctor` checks it) is what stops an account linking a file it could
+#     not read and write anyway; use --owner where the writers are known;
 #   - at most cap bytes are read, however the file grows meanwhile;
 #   - a copy is written under a temporary dot name, given its mode, then put in place in one
-#     step: renamed, without replacing for a name that must be new.
+#     step: renamed, without replacing for a name that must be new. A temporary name left by a
+#     copy that was killed is removed by a later one, after an hour.
 import argparse
 import ctypes
 import errno
 import os
 import re
 import secrets
-import shutil
+import signal
 import stat
 import sys
 import time
 
-EXIT_OK, EXIT_ERROR, EXIT_MISSING, EXIT_TAKEN, EXIT_CHANGED = 0, 2, 3, 4, 10
+EXIT_OK, EXIT_REFUSED, EXIT_MISSING, EXIT_TAKEN, EXIT_FAILED, EXIT_CHANGED = 0, 2, 3, 4, 5, 10
 NAME_RE = re.compile(r"\A[^\x00-\x1f\x7f/.][^\x00-\x1f\x7f/]{0,254}\Z")
+TMP_RE = re.compile(r"\A\.relay-[0-9a-f]{16}\.tmp\Z")      # our own temporary names
 DIR_MAX = 32             # files in a copied directory
 STALE_TMP = 3600         # a temporary name older than this is a crashed write
+DOT_MAX = 16             # writes in progress a move's source may hold
+TREE_STEPS = 200000      # directories entered while removing one entry (a tree that keeps growing ends there)
 CHUNK = 1 << 20
+DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 
 
-class Refused(Exception):
+class Refused(Exception):     # the source, for what it is
     pass
 
 
 class Missing(Exception):
+    pass
+
+
+class Failed(Exception):      # not the source's doing: the destination, the arguments
     pass
 
 
@@ -63,19 +84,22 @@ class Taken(Exception):
 OPENED = []              # directory descriptors of this pass, closed after it
 
 
-def open_dir(path, dir_fd=None):
+def open_dir(path, dir_fd=None, dest=False):
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dir_fd)
+        fd = os.open(path, DIR_FLAGS, dir_fd=dir_fd)
         OPENED.append(fd)
         return fd
-    except FileNotFoundError:
-        raise Missing("no such directory")
     except OSError as e:
-        raise Refused(f"a directory can't be opened ({e.strerror})")
+        if dest:
+            raise Failed(f"the destination directory can't be opened ({e.strerror})")
+        if isinstance(e, FileNotFoundError):
+            raise Missing("no such directory")
+        raise Refused(f"a source directory can't be opened ({e.strerror})")
 
 
-def open_source(dirfd, name, cap):
-    """A descriptor on the regular, single-link file name in dirfd of at most cap bytes, and its stat."""
+def open_source(dirfd, name, cap, owners):
+    """A descriptor on the regular file name in dirfd (one link, at most cap bytes, its owner
+    one of owners when given), and its stat. Every check is on the descriptor."""
     try:
         fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=dirfd)
     except FileNotFoundError:
@@ -86,6 +110,8 @@ def open_source(dirfd, name, cap):
     why = None
     if not stat.S_ISREG(st.st_mode):
         why = "a source is not a regular file"
+    elif not owned(st, owners):
+        why = "a source is not owned by an account that writes there"
     elif st.st_nlink != 1:
         why = "a source has more than one link"
     elif st.st_size > cap:
@@ -96,9 +122,14 @@ def open_source(dirfd, name, cap):
     return fd, st
 
 
-def write_temp(src, dstfd, name, cap, mode, times=None):
+def owned(st, owners):
+    """Whether the file is one of owners' (ranges of uids); anyone's when none are given."""
+    return not owners or any(lo <= st.st_uid <= hi for lo, hi in owners)
+
+
+def write_temp(src, dstfd, cap, mode, mtime_ns=None):
     """The source's bytes in a new temporary file in dstfd; its name."""
-    tmp = f".{name[:200]}.tmp-{secrets.token_hex(6)}"
+    tmp = f".relay-{secrets.token_hex(8)}.tmp"
     out = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW | os.O_CLOEXEC, 0o600, dir_fd=dstfd)
     try:
         left = cap + 1
@@ -112,8 +143,8 @@ def write_temp(src, dstfd, name, cap, mode, times=None):
         if left <= 0:
             raise Refused(f"a source grew past the {cap} byte cap")
         os.fchmod(out, mode)        # set, not left to the umask: under a default ACL it is the mask
-        if times:
-            os.utime(out, ns=times)
+        if mtime_ns is not None:
+            os.utime(out, ns=(mtime_ns, mtime_ns))
     except BaseException:
         os.close(out)
         os.unlink(tmp, dir_fd=dstfd)
@@ -169,42 +200,112 @@ def place(dstfd, tmp, name, replace, is_dir=False):
         raise
 
 
-def copy_file(srcfd, name, dstfd, cap, mode, replace, keep_times=False):
-    fd, st = open_source(srcfd, name, cap)
+def copy_file(srcfd, name, dstfd, a, replace, stamp=False):
+    """name from srcfd into dstfd. With stamp the copy's mtime is the source's change time
+    (ctime: its writer can't set that one), which is how mirror knows a copy is current."""
+    fd, st = open_source(srcfd, name, a.cap, a.owner)
     try:
-        tmp = write_temp(fd, dstfd, name, cap, mode, (st.st_atime_ns, st.st_mtime_ns) if keep_times else None)
+        tmp = write_temp(fd, dstfd, a.cap, a.mode, st.st_ctime_ns if stamp else None)
     finally:
         os.close(fd)
     place(dstfd, tmp, name, replace)
 
 
-def remove(dirfd, name):
-    """name in dirfd, whatever it is (a directory with all in it; no link is followed)."""
+def open_tree(dirfd, name):
+    """A read descriptor on the directory name in dirfd, whatever its mode: opened by O_PATH
+    first (no link followed), made ours to read through that descriptor, then reopened."""
+    p = os.open(name, os.O_PATH | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=dirfd)
     try:
-        os.unlink(name, dir_fd=dirfd)
-    except (IsADirectoryError, PermissionError):
-        shutil.rmtree(name, dir_fd=dirfd)
-    except FileNotFoundError:
-        pass
+        if not stat.S_ISDIR(os.fstat(p).st_mode):
+            raise NotADirectoryError(errno.ENOTDIR, os.strerror(errno.ENOTDIR))
+        try:
+            os.chmod(f"/proc/self/fd/{p}", 0o700)
+        except OSError:
+            pass                    # not ours to chmod: the open below says if that matters
+        return os.open(f"/proc/self/fd/{p}", os.O_RDONLY | os.O_DIRECTORY | os.O_NONBLOCK | os.O_CLOEXEC)
+    finally:
+        os.close(p)
+
+
+def remove(dirfd, name):
+    """name in dirfd, whatever it is: a file, a link (never followed), a directory with all in
+    it, however deep and whatever its modes. Two descriptors at most: it walks down to a
+    directory that holds no directory, empties and removes it, and starts again from the top."""
+    for _ in range(TREE_STEPS):
+        try:
+            os.unlink(name, dir_fd=dirfd)
+            return
+        except FileNotFoundError:
+            return
+        except (IsADirectoryError, PermissionError):
+            pass
+        parent, cur, top = os.dup(dirfd), name, True
+        try:
+            while True:
+                fd = open_tree(parent, cur)
+                sub = None
+                try:
+                    for e in os.listdir(fd):
+                        try:
+                            os.unlink(e, dir_fd=fd)
+                        except FileNotFoundError:
+                            pass
+                        except (IsADirectoryError, PermissionError):
+                            if stat.S_ISDIR(os.stat(e, dir_fd=fd, follow_symlinks=False).st_mode):
+                                sub = e
+                            else:
+                                raise
+                except BaseException:
+                    os.close(fd)
+                    raise
+                if sub is None:
+                    os.close(fd)
+                    os.rmdir(cur, dir_fd=parent)
+                    if top:
+                        return
+                    break
+                os.close(parent)
+                parent, cur, top = fd, sub, False
+        finally:
+            os.close(parent)
+    raise OSError(errno.ELOOP, "a directory that could not be emptied")
+
+
+def sweep(dstfd):
+    """Our own temporary names in the destination that a killed copy left, an hour on."""
+    now = time.time()
+    for n in os.listdir(dstfd):
+        if not TMP_RE.match(n):
+            continue
+        try:
+            st = os.stat(n, dir_fd=dstfd, follow_symlinks=False)
+            if st.st_uid == os.geteuid() and now - st.st_ctime > STALE_TMP:
+                remove(dstfd, n)
+        except OSError:
+            pass
 
 
 def one_name(name):
-    if not NAME_RE.match(name):
-        raise Refused("not a plain file name")
+    if not NAME_RE.match(name) or name.startswith("-"):
+        raise Failed("not a plain file name")
     return name
 
 
 def cmd_file(a):
     name = one_name(a.name)
-    src, dst = open_dir(a.src), open_dir(a.dst)
-    copy_file(src, name, dst, a.cap, a.mode, a.replace)
+    src, dst = open_dir(a.src), open_dir(a.dst, dest=True)
+    sweep(dst)
+    copy_file(src, name, dst, a, a.replace)
     return EXIT_OK
 
 
 def cmd_dir(a):
     name = one_name(a.name)
-    src, dst = open_dir(a.src), open_dir(a.dst)
+    src, dst = open_dir(a.src), open_dir(a.dst, dest=True)
+    sweep(dst)
     d = open_dir(name, dir_fd=src)
+    if not owned(os.fstat(d), a.owner):
+        raise Refused("a source directory is not owned by an account that writes there")
     names = os.listdir(d)
     if len(names) > DIR_MAX:
         raise Refused(f"the directory holds more than {DIR_MAX} entries")
@@ -215,27 +316,27 @@ def cmd_dir(a):
         raise Taken("the name is taken")
     except FileNotFoundError:
         pass
-    tmp = f".{name[:200]}.tmp-{secrets.token_hex(6)}"
+    tmp = f".relay-{secrets.token_hex(8)}.tmp"
     os.mkdir(tmp, 0o700, dir_fd=dst)
     try:
-        t = open_dir(tmp, dir_fd=dst)
+        t = open_dir(tmp, dir_fd=dst, dest=True)
         for n in names:
             try:
-                copy_file(d, n, t, a.cap, a.mode, False)
+                copy_file(d, n, t, a, False)
             except Missing:
                 raise Refused("the directory changed while it was copied")
         os.fchmod(t, a.mode | (a.mode & 0o444) >> 2)
     except BaseException:
-        shutil.rmtree(tmp, dir_fd=dst, ignore_errors=True)
+        remove(dst, tmp)
         raise
     place(dst, tmp, name, False, is_dir=True)
     return EXIT_OK
 
 
 def cmd_mirror(a):
-    src, dst = open_dir(a.src), open_dir(a.dst)
+    src, dst = open_dir(a.src), open_dir(a.dst, dest=True)
     names = os.listdir(src)       # a source that can't be listed ends here: nothing is removed
-    changed = skipped = 0
+    changed = skipped = failed = 0
     keep = set()
     for n in names:
         if not (NAME_RE.match(n) and a.match.fullmatch(n)):
@@ -247,57 +348,99 @@ def cmd_mirror(a):
                 raise Refused("not a regular file")
             try:
                 have = os.stat(n, dir_fd=dst, follow_symlinks=False)
-                same = stat.S_ISREG(have.st_mode) and (have.st_size, have.st_mtime_ns) == (st.st_size, st.st_mtime_ns)
+                same = stat.S_ISREG(have.st_mode) and (have.st_size, have.st_mtime_ns) == (st.st_size, st.st_ctime_ns)
             except FileNotFoundError:
                 same = False
             if not same:
                 try:
-                    copy_file(src, n, dst, a.cap, a.mode, True, keep_times=True)
+                    copy_file(src, n, dst, a, True, stamp=True)
                 except IsADirectoryError:
                     remove(dst, n)
-                    copy_file(src, n, dst, a.cap, a.mode, True, keep_times=True)
+                    copy_file(src, n, dst, a, True, stamp=True)
                 changed += 1
             keep.add(n)
         except (Refused, Missing):
             skipped += 1
+        except OSError:           # this one could not be written: the rest still are
+            failed += 1
     for n in os.listdir(dst):
         if n not in keep:
-            remove(dst, n)
-            changed += 1
+            try:
+                remove(dst, n)
+                changed += 1
+            except OSError:
+                failed += 1
     if skipped:
-        print(f"relay-copy mirror: {skipped} name(s) in {a.src} not taken (not plain files under the cap)", file=sys.stderr)
+        print(f"relay-copy mirror: {skipped} name(s) in {a.src} not taken (not plain files of its writers under the cap)", file=sys.stderr)
+    if failed:
+        raise Failed(f"{failed} file(s) could not be written or removed in {a.dst}")
     return EXIT_CHANGED if changed else EXIT_OK
 
 
 def cmd_move(a):
-    src, dst = open_dir(a.src), open_dir(a.dst)
-    moved = dropped = 0
+    src, dst = open_dir(a.src), open_dir(a.dst, dest=True)
+    sweep(dst)
+    moved = dropped = failed = dots = 0
     for n in os.listdir(src):
-        if n.startswith("."):       # a write in progress; one left by a crash goes after an hour
-            try:
-                if time.time() - os.stat(n, dir_fd=src, follow_symlinks=False).st_mtime > STALE_TMP:
-                    remove(src, n)
-                    dropped += 1
-            except FileNotFoundError:
-                pass
-            continue
         try:
-            if not (NAME_RE.match(n) and a.match.fullmatch(n)):
-                raise Refused("not a name that is taken")
-            copy_file(src, n, dst, a.cap, a.mode, False)
-            moved += 1
-        except (Refused, Missing, Taken):
-            dropped += 1
-        remove(src, n)
+            if n.startswith("."):
+                # A write in progress stays for the next pass. Not for ever: one whose last change
+                # (ctime: its writer can't set it back) is an hour old goes, as does one over the
+                # cap, and any past the first few.
+                st = os.stat(n, dir_fd=src, follow_symlinks=False)
+                dots += 1
+                if stat.S_ISREG(st.st_mode) and st.st_size <= a.cap and dots <= DOT_MAX and time.time() - st.st_ctime <= STALE_TMP:
+                    continue
+                remove(src, n)
+                dropped += 1
+                continue
+            try:
+                if not (NAME_RE.match(n) and a.match.fullmatch(n)):
+                    raise Refused("not a name that is taken")
+                copy_file(src, n, dst, a, False)
+                moved += 1
+            except (Refused, Missing, Taken):
+                dropped += 1
+            remove(src, n)
+        except FileNotFoundError:
+            pass
+        except OSError:           # this one could not be moved or removed: the rest still are
+            failed += 1
     if dropped:
         print(f"relay-copy move: {dropped} entr(y/ies) in {a.src} dropped (not a new plain file under the cap)", file=sys.stderr)
+    if failed:
+        raise Failed(f"{failed} entr(y/ies) in {a.src} could not be moved or removed")
     return EXIT_CHANGED if moved or dropped else EXIT_OK
 
 
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        self.print_usage(sys.stderr)
+        self.exit(EXIT_FAILED, f"{self.prog}: {message}\n")
+
+
+def regex(s):
+    try:
+        return re.compile(s)
+    except re.error as e:
+        raise argparse.ArgumentTypeError(f"not a regular expression ({e})")
+
+
+def uids(s):
+    out = []
+    for part in s.split(","):
+        m = re.fullmatch(r"([0-9]{1,10})(?:-([0-9]{1,10}))?", part)
+        if not m or int(m.group(2) or m.group(1)) < int(m.group(1)):
+            raise argparse.ArgumentTypeError("a comma-separated list of numeric uids or FIRST-LAST ranges")
+        out.append((int(m.group(1)), int(m.group(2) or m.group(1))))
+    return tuple(out)
+
+
 def main(argv):
-    p = argparse.ArgumentParser(prog="relay-copy", description="copy files between accounts' directories")
+    p = Parser(prog="relay-copy", description="copy files between accounts' directories")
     p.add_argument("--cap", type=int, default=1 << 20)
-    p.add_argument("--match", type=re.compile, default=re.compile(r"(?s).*"))
+    p.add_argument("--owner", type=uids, default=())
+    p.add_argument("--match", type=regex, default=re.compile(r"(?s).*"))
     p.add_argument("--mode", type=lambda s: int(s, 8), default=0o640)
     p.add_argument("--loop", type=int, default=0)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -316,6 +459,8 @@ def main(argv):
     if a.cap < 0 or a.mode & ~0o666 or (a.loop and a.cmd not in ("mirror", "move")) or a.loop < 0:
         p.error("--cap is a size, --mode has read and write bits only, --loop goes with mirror or move")
     os.umask(0o077)
+    # Ended by its unit (a timeout, a stop): as an exception, so a half-written temporary file goes.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(128 + signal.SIGTERM))
     run = {"file": cmd_file, "dir": cmd_dir, "mirror": cmd_mirror, "move": cmd_move}[a.cmd]
     while True:
         try:
@@ -328,12 +473,19 @@ def main(argv):
             rc = EXIT_TAKEN
         except Refused as e:
             print(f"relay-copy {a.cmd}: {e}", file=sys.stderr)
-            rc = EXIT_ERROR
+            rc = EXIT_REFUSED
+        except Failed as e:
+            print(f"relay-copy {a.cmd}: {e}", file=sys.stderr)
+            rc = EXIT_FAILED
         except OSError as e:
             print(f"relay-copy {a.cmd}: {e.strerror}", file=sys.stderr)
-            rc = EXIT_ERROR
-        while OPENED:
-            os.close(OPENED.pop())
+            rc = EXIT_FAILED
+        except Exception as e:      # ours: said, and a loop goes on
+            print(f"relay-copy {a.cmd}: {type(e).__name__}", file=sys.stderr)
+            rc = EXIT_FAILED
+        finally:
+            while OPENED:
+                os.close(OPENED.pop())
         if not a.loop:
             return rc
         time.sleep(a.loop)

@@ -11,13 +11,20 @@ setup() {
   T="$(readlink -f "$BATS_TEST_TMPDIR")"
   # stat stub: owners and modes from files ("value path" lines), the real stat otherwise; every
   # directory above the tmpdir is reported root's and closed, as /srv would be.
-  FO="$T/owners" FM="$T/modes"; : > "$FO"; : > "$FM"
+  FO="$T/owners" FM="$T/modes" FG="$T/groups"; : > "$FO"; : > "$FM"; : > "$FG"
   cat > "$STUBBIN/stat" <<STUB
 #!/usr/bin/env bash
 look() { awk -v p="\$2" '{ q = \$0; sub(/^[^ ]+ /, "", q) } q == p { v = \$1 } END { print v }' "\$1"; }
 if [ "\$1" = -c ] && [ "\$2" = %u ]; then v="\$(look "$FO" "\$3")"; [ -n "\$v" ] && { echo "\$v"; exit 0; }; fi
 if [ "\$1" = -c ] && [ "\$2" = %a ]; then v="\$(look "$FM" "\$3")"; [ -n "\$v" ] && { echo "\$v"; exit 0; }; fi
-if [ "\$1" = -c ] && [ "\$2" = %u:%g ]; then v="\$(look "$FO" "\$3")"; [ -n "\$v" ] && { echo "\$v:\$v"; exit 0; }; fi
+# %u:%g: a faked owner with its own group, or with the group named in $FG; ours otherwise
+if [ "\$1" = -c ] && [ "\$2" = %u:%g ]; then
+    v="\$(look "$FO" "\$3")" g="\$(look "$FG" "\$3")"
+    if [ -n "\$v\$g" ]; then
+        [ "\${v:-\$(id -u)}" = "\$(id -u)" ] && [ -z "\$g" ] && g="\$(id -g)"
+        echo "\${v:-\$(id -u)}:\${g:-\$v}"; exit 0
+    fi
+fi
 exec /usr/bin/stat "\$@"
 STUB
   chmod +x "$STUBBIN/stat"
@@ -68,7 +75,7 @@ STUB
   refused "$Q/requests:rx" "needs :ro or :rw"
   printf '3777 %s\n' "$Q/requests" >> "$FM"; refused "$Q/requests:rw" "world-writable"; sed -i '$d' "$FM"
   printf '4242 %s\n' "$Q/answers" >> "$FO"; refused "$Q/answers:ro" "must be root's or yours"; sed -i '$d' "$FO"
-  printf '4242 %s\n' "$Q" >> "$FO"; refused "$Q/answers:ro" "must be root's, so the directory's owner cannot swap it"; sed -i '$d' "$FO"
+  printf '4242 %s\n' "$Q" >> "$FO"; refused "$Q/answers:ro" "must be root's, or, right above it, yours and closed to everyone else (0700), so the directory's owner cannot swap it"; sed -i '$d' "$FO"
   printf '775 %s\n' "$Q" >> "$FM"; refused "$Q/answers:ro" "group/world-writable"; sed -i '$d' "$FM"
   refused "/etc:ro" "system directory"
   ln -s "$Q/answers" "$T/link"; refused "$T/link:ro" "is not its real path"
@@ -242,7 +249,7 @@ STUB
   mkdir -p "$Q/mine"; printf '%s %s\n' "$(id -u)" "$Q/mine" >> "$FO"; printf '755 %s\n' "$Q/mine" >> "$FM"
   printf 'AIRLOCK_EXTRA_MOUNTS="%s:rw"\n' "$Q/mine" > "$CFG"
   : > "$ENGINE_ARGS_FILE"; run _launch "$p"
-  [[ "$output" == *"read-write needs a directory root owns, or one of yours in a directory closed to other accounts"* ]]
+  [[ "$output" == *"read-write needs a directory root owns, or one of yours inside a directory of yours that is closed to everyone else"* ]]
   if engine_args | grep -q -- "^$Q/mine:"; then return 1; fi
   printf 'AIRLOCK_EXTRA_MOUNTS="%s:ro"\n' "$Q/mine" > "$CFG"
   : > "$ENGINE_ARGS_FILE"; _launch "$p" >/dev/null 2>&1 || true
@@ -278,12 +285,13 @@ webq() {  # a queue lib/ holding both rendered files, root's
   printf '# RULE-TOP\n' > "$Q/lib/web-research-rule.md"; printf '\n## HOW-TO-ASK\n' > "$Q/lib/web-research.md"
   printf '0 %s\n' "$Q/lib/web-research-rule.md" "$Q/lib/web-research.md" >> "$FO"
 }
-# and this account's own requests/ and answers/ under the queue's box/<account>, which is root's
-# and closed to others
+# and this account's own requests/ and answers/ in the queue's box/<account>, which is the
+# account's too and closed to everyone else (0700), under root's box/
 webbox() {
   B="$Q/box/$(id -un)"; mkdir -p "$B/requests" "$B/answers"
-  printf '0 %s\n' "$Q/box" "$B" >> "$FO"; printf '755 %s\n' "$Q/box" >> "$FM"; printf '750 %s\n' "$B" >> "$FM"
-  printf '%s %s\n' "$(id -u)" "$B/requests" "$(id -u)" "$B/answers" >> "$FO"; printf '700 %s\n' "$B/requests" "$B/answers" >> "$FM"
+  printf '0 %s\n' "$Q/box" >> "$FO"; printf '755 %s\n' "$Q/box" >> "$FM"
+  printf '%s %s\n' "$(id -u)" "$B" "$(id -u)" "$B/requests" "$(id -u)" "$B/answers" >> "$FO"
+  printf '700 %s\n' "$B" "$B/requests" "$B/answers" >> "$FM"
 }
 webmounts() { webbox; printf 'AIRLOCK_EXTRA_MOUNTS="%s:rw %s:ro %s:ro"\n' "$B/requests" "$B/answers" "$Q/lib" > "$CFG"; }
 box_md() { cat "$(state_dir "$1")/dot-claude/CLAUDE.md"; }
@@ -313,7 +321,7 @@ seed_md() { cat "$BATS_TEST_DIRNAME/../config/box-CLAUDE.md"; }
   # the queue's own requests/ and answers/ (what a box mounted before), or another account's box dirs
   printf 'AIRLOCK_EXTRA_MOUNTS="%s:rw %s:ro %s:ro"\n' "$Q/requests" "$Q/answers" "$Q/lib" > "$CFG"; plain "the queue itself"
   mkdir -p "$Q/box/other/requests" "$Q/box/other/answers"
-  printf '0 %s\n' "$Q/box/other" "$Q/box/other/requests" "$Q/box/other/answers" >> "$FO"; printf '750 %s\n' "$Q/box/other" >> "$FM"
+  printf '0 %s\n' "$Q/box/other" "$Q/box/other/requests" "$Q/box/other/answers" >> "$FO"; printf '755 %s\n' "$Q/box/other" >> "$FM"
   printf 'AIRLOCK_EXTRA_MOUNTS="%s:rw %s:ro %s:ro"\n' "$Q/box/other/requests" "$Q/box/other/answers" "$Q/lib" > "$CFG"; plain "another account's"
   # ro wins: the config's rw requests, read-only from the launching process
   webmounts; AIRLOCK_EXTRA_MOUNTS="$B/requests:ro" _launch "$p" >/dev/null 2>&1 || true
@@ -460,28 +468,50 @@ mdfile() {  # mdfile <path> <text> [owner] [mode]
   engine_args | grep -qx -- "$Q/answers:$Q/answers:ro"
 }
 
-# A directory of the account's own may be mounted read-write when the directory above it (root's)
-# is closed to every other account: the box can chmod its own directory open, and only that
-# parent then keeps others out. The agents' own queue directories are set up so.
-@test "extra mounts: read-write for a directory of ours under a root-owned directory closed to others; not under one others can enter" {
+# A directory of the account's own may be mounted read-write when the directory right above it
+# is the account's too and closed to everyone else (0700): the box can chmod the directory it
+# mounts open, and only the one above (which it doesn't have) then keeps others out. The agents'
+# own queue directories are set up so. A root-owned directory above doesn't do, whatever its
+# mode: who is in its group, and its ACL, are not the launcher's to know.
+@test "extra mounts: read-write for a directory of ours inside a directory of ours closed to everyone else; not under one that is open, root's or another account's" {
   p="$(mkproj emown)"; webbox
   printf 'AIRLOCK_EXTRA_MOUNTS="%s:rw %s:ro"\n' "$B/requests" "$B/answers" > "$CFG"
   run _launch "$p"
   engine_args | grep -qx -- "$B/requests:$B/requests:rw$HB" || { echo "$output"; return 1; }
   engine_args | grep -qx -- "$B/answers:$B/answers:ro$HB"
-  for m in 751 755 754; do
-    sed -i "\\| $B\$|d" "$FM"; printf '%s %s\n' "$m" "$B" >> "$FM"
+  refused() {  # refused <what>: requests not mounted, with the rw reason or the walk's
     : > "$ENGINE_ARGS_FILE"; run _launch "$p"
-    [[ "$output" == *"read-write needs a directory root owns, or one of yours in a directory closed to other accounts"* ]] || { echo "$m: $output"; return 1; }
-    if engine_args | grep -q -- "^$B/requests:"; then echo "$m: mounted"; return 1; fi
-    engine_args | grep -qx -- "$B/answers:$B/answers:ro$HB" || { echo "$m: answers not mounted"; return 1; }
+    [[ "$output" == *"NOT mounting AIRLOCK_EXTRA_MOUNTS entry '$B/requests:rw'"* ]] || { echo "$1: $output"; return 1; }
+    if engine_args | grep -q -- "^$B/requests:"; then echo "$1: mounted"; return 1; fi
+  }
+  setmode() { sed -i "\\| $B\$|d" "$FM"; printf '%s %s\n' "$1" "$B" >> "$FM"; }
+  setowner() { sed -i "\\| $B\$|d" "$FO"; printf '%s %s\n' "$1" "$B" >> "$FO"; }
+  # the directory above ours, but open to its group or to others in any way
+  for m in 750 710 701 705 755 2700; do
+    setmode "$m"
+    if [ "$m" = 2700 ]; then : > "$ENGINE_ARGS_FILE"; run _launch "$p"; engine_args | grep -qx -- "$B/requests:$B/requests:rw$HB" || { echo "2700: $output"; return 1; }
+    else refused "ours $m"; fi
   done
+  # root's, however closed (its group and ACL are unknown), or another account's
+  setowner 0
+  for m in 700 750 755; do setmode "$m"; refused "root's $m"; done
+  [[ "$output" == *"read-write needs a directory root owns, or one of yours inside a directory of yours that is closed to everyone else"* ]] || { echo "$output"; return 1; }
+  setowner 4242; setmode 700; refused "another account's"
+  # read-only too needs the walk to hold: above a mounted directory only root's, or ours and closed
+  if engine_args | grep -q -- "^$B/answers:"; then echo "answers mounted under another account's directory"; return 1; fi
+  setowner "$(id -u)"; setmode 750; : > "$ENGINE_ARGS_FILE"; run _launch "$p"
+  if engine_args | grep -q -- "^$B/answers:"; then echo "answers mounted under a group-readable directory of ours"; return 1; fi
+  [[ "$output" == *"must be root's, or, right above it, yours and closed to everyone else"* ]] || { echo "$output"; return 1; }
+  # and only right above: a directory of ours further up is refused as before
+  setmode 700; printf '%s %s\n' "$(id -u)" "$Q/box" >> "$FO"; printf '700 %s\n' "$Q/box" >> "$FM"
+  : > "$ENGINE_ARGS_FILE"; run _launch "$p"
+  if engine_args | grep -q -- "^$B/"; then echo "mounted under two directories of ours"; return 1; fi
 }
 
 # Under gVisor a box reaches a host directory only if its account owns it (owner and group) or
-# everyone may read it: a group or ACL grant to the account doesn't reach the box. Such a mount
-# is left out, with the reason, instead of handing the box a directory it can't open.
-@test "under gVisor: someone else's directory is mounted only if everyone may read it; ours and root's readable lib are" {
+# everyone may read and enter it: a group or ACL grant to the account doesn't reach the box. Such
+# a mount is left out, with the reason, instead of handing the box a directory it can't open.
+@test "under gVisor: someone else's directory is mounted only if everyone may read and enter it; ours and root's readable lib are" {
   p="$(mkproj emrunsc)"; webq; webbox
   said() { [[ "$output" == *"NOT mounting AIRLOCK_EXTRA_MOUNTS entry '$1': under gVisor (AIRLOCK_RUNTIME=runsc) a box reaches only directories that are yours"* ]]; }
   printf 'AIRLOCK_RUNTIME=runsc\nAIRLOCK_EXTRA_MOUNTS="%s:rw %s:ro %s:rw %s:ro %s:ro"\n' "$Q/requests" "$Q/answers" "$B/requests" "$B/answers" "$Q/lib" > "$CFG"
@@ -489,9 +519,32 @@ mdfile() {  # mdfile <path> <text> [owner] [mode]
   said "$Q/requests:rw" || { echo "$output"; return 1; }       # root's 3770: a group grant
   said "$Q/answers:ro" || { echo "$output"; return 1; }        # root's 2750
   if said "$B/requests:rw" || said "$B/answers:ro" || said "$Q/lib:ro"; then echo "$output"; return 1; fi
-  # the same config without gVisor: all of them mount
-  sed -i '/^AIRLOCK_RUNTIME=/d' "$CFG"; : > "$ENGINE_ARGS_FILE"; run _launch "$p"
+  # ours by owner but with another group: the box's root isn't privileged over it either
+  printf '4242 %s\n' "$B/answers" >> "$FG"; run _launch "$p"
+  said "$B/answers:ro" || { echo "group: $output"; return 1; }
+  : > "$FG"
+  # everyone must be able to read AND enter: 0754 (r only) and 0751 (x only) are not enough
+  for m in 754 751 750; do
+    printf '%s %s\n' "$m" "$Q/lib" >> "$FM"; run _launch "$p"; sed -i '$d' "$FM"
+    said "$Q/lib:ro" || { echo "lib $m: $output"; return 1; }
+  done
+  # a root-owned directory everyone may read, asked for read-write: read-only, and said
+  mkdir -p "$Q/pub"; printf '0 %s\n' "$Q/pub" >> "$FO"; printf '755 %s\n' "$Q/pub" >> "$FM"
+  printf 'AIRLOCK_RUNTIME=runsc\nAIRLOCK_EXTRA_MOUNTS="%s:rw"\n' "$Q/pub" > "$CFG"; run _launch "$p"
+  [[ "$output" == *"entry '$Q/pub:rw' is mounted read-only: under gVisor"* ]] || { echo "$output"; return 1; }
+  # the paste dir by the same rule: another account's group-readable drop dir is left out, ours is not named
+  mkdir -p "$Q/drop"; printf '4242 %s\n' "$Q/drop" >> "$FO"; printf '2750 %s\n' "$Q/drop" >> "$FM"
+  printf 'AIRLOCK_RUNTIME=runsc\nAIRLOCK_PASTE_DIR=%s\n' "$Q/drop" > "$CFG"; run _launch "$p"
+  [[ "$output" == *"NOT mounting AIRLOCK_PASTE_DIR: under gVisor (AIRLOCK_RUNTIME=runsc) a box reaches only directories that are yours"* ]] || { echo "$output"; return 1; }
+  mkdir -p "$B/pastes"; printf '%s %s\n' "$(id -u)" "$B/pastes" >> "$FO"; printf '700 %s\n' "$B/pastes" >> "$FM"
+  printf 'AIRLOCK_RUNTIME=runsc\nAIRLOCK_PASTE_DIR=%s\n' "$B/pastes" > "$CFG"; run _launch "$p"
+  [[ "$output" != *"NOT mounting AIRLOCK_PASTE_DIR"* ]] || { echo "$output"; return 1; }
+  # the same configs without gVisor: all of them mount, read-write as asked
+  printf 'AIRLOCK_EXTRA_MOUNTS="%s:rw %s:ro %s:rw"\nAIRLOCK_PASTE_DIR=%s\n' "$Q/requests" "$Q/answers" "$Q/pub" "$Q/drop" > "$CFG"
+  : > "$ENGINE_ARGS_FILE"; run _launch "$p"
   [[ "$output" != *"under gVisor"* ]] || { echo "$output"; return 1; }
   engine_args | grep -qx -- "$Q/answers:$Q/answers:ro$HB"
   engine_args | grep -qx -- "$Q/requests:$Q/requests:rw$HB"
+  engine_args | grep -qx -- "$Q/pub:$Q/pub:rw$HB"
+  engine_args | grep -qx -- "$Q/drop:$Q/drop:ro$HB"
 }

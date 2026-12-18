@@ -55,8 +55,9 @@ only root writes ([configuration.md](configuration.md#the-socket-rule)).
 ### Host files under gVisor
 
 **A gVisor box reaches a host file only if its account owns it (owner and group), or everyone
-may read it.** A group grant or an ACL entry for the account works on the host and in a crun
-box, and does nothing in a gVisor box.
+may read it (and, for a directory, enter it); it writes only what its account owns.** A group
+grant or an ACL entry for the account works on the host and in a crun box, and does nothing in
+a gVisor box.
 
 Why: with directfs off, every host file is opened by gVisor's gofer, which runs as the box's
 root. On the host that is one of the account's subordinate ids, with its capabilities in the
@@ -68,10 +69,15 @@ So what another account hands a box is copied, on the host, into a directory the
 owns:
 
 - The launcher leaves out a paste dir or extra mount that is someone else's and not
-  world-readable, and says so, instead of mounting a directory the box can't open.
+  world-readable, and says so, instead of mounting a directory the box can't open; a `:rw`
+  mount that isn't the account's own is mounted read-only. `airlock doctor` reports the same.
 - `lib/relay-copy` is the copy: `mirror` keeps a directory of yours the same as someone else's,
-  `move` hands files on, and both only take regular single-link files under a cap
+  `move` hands files on, and both take only regular files under a cap, with `--owner` only
+  those of the accounts that write the source
   ([scratch-and-pastes.md](scratch-and-pastes.md#a-drop-box-instead-airlock_paste_dir)).
+- Such copies lean on `fs.protected_hardlinks=1` (the kernel's default; the doctor checks it):
+  the copier refuses hard-linked files, but a link count can be raced, and that setting is
+  what stops an account linking a file it couldn't read and write anyway.
 - The agent users are set up this way whatever the runtime: their boxes mount only directories
   of their own, and their workers and relay copy to and from the shared queue
   ([agents.md](agents.md#web-research)).

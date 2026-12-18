@@ -655,8 +655,15 @@ def scan_text(text, where=""):
 def step_scan(rid):
     here = open_dir(".")
     reports = open_dir(staged("reports"))
-    d = os.open(rid, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=reports)
     findings = []
+    # A published report the worker could not stage for what it is (a link, a FIFO or a
+    # subdirectory in it, a file over the cap, too many files) is marked by the worker, not
+    # staged: a high finding, so the id is quarantined with that said.
+    d = None
+    if exists(open_dir(staged()), "reports.refused"):
+        findings.append({"severity": "high", "what": "the published report is not a directory of plain files under the size cap"})
+    else:
+        d = os.open(rid, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=reports)
     report_text = ""
     sources = []
     question = ""
@@ -665,17 +672,20 @@ def step_scan(rid):
     try:
         req = read_file(open_dir(staged("requests")), rid + ".json", REQUEST_CAP)
         question, _ = parse_request(req, rid)
-        if read_file(d, "request.json", REQUEST_CAP) != req:
+        if d is not None and read_file(d, "request.json", REQUEST_CAP) != req:
             findings.append({"severity": "high", "what": "the published request is not the agent's request"})
         findings += scan_text(question, "question")
     except Refused as e:
         findings.append({"severity": "high", "what": str(e)})
     try:
-        report_text = utf8(read_file(d, "report.md", REPORT_CAP), "report.md")
-        findings += scan_text(report_text)
+        if d is not None:
+            report_text = utf8(read_file(d, "report.md", REPORT_CAP), "report.md")
+            findings += scan_text(report_text)
     except Refused as e:
         findings.append({"severity": "high", "what": str(e)})
     try:
+        if d is None:
+            raise Refused("sources.json: not staged")
         sources = parse_sources(read_file(d, "sources.json", SOURCES_CAP))
         findings += scan_text("\n".join(s["title"] for s in sources), "source titles")
         findings += scan_text("\n".join(url_text(s["url"]) for s in sources), "source urls")
@@ -786,14 +796,18 @@ def step_release(rid):
         write_file(open_dir(out("answers")), rid + ".md",
                    answer_text(rid, question, "passed (scanner and reader)", findings, sources, body))
         return EXIT_OK
-    reports = open_dir(staged("reports"))
-    d = os.open(rid, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=reports)
     files = {"findings.json": to_json({**meta, "quarantined_for": why_q, "reader_reasons": reasons}),
              "normalized.md": body.encode(), "sources.norm.json": to_json(sources),
              "question.txt": question.encode()}
+    # The raw files, when the report was staged (one the worker refused wasn't).
+    try:
+        d = os.open(rid, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC, dir_fd=open_dir(staged("reports")))
+    except OSError:
+        d = None
     for name, cap in (("report.md", REPORT_CAP), ("sources.json", SOURCES_CAP)):
         try:
-            files["raw-" + name] = read_file(d, name, cap)
+            if d is not None:
+                files["raw-" + name] = read_file(d, name, cap)
         except Refused:
             pass
     write_dir(open_dir(out("quarantine")), rid, files)

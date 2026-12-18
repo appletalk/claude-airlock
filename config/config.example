@@ -64,13 +64,19 @@ AIRLOCK_SHARE_BASE="$HOME/development"
 # and every directory above it root's and writable by root alone, and not a system directory.
 # Make it setgid with the reading account's PRIMARY group (the one a box runs with:
 # install -d -m 2750 -o <writer> -g <reader's primary group> DIR) so pastes are readable there.
+# Under gVisor (AIRLOCK_RUNTIME=runsc) a box can't open another account's directory, group grant
+# or not: name a copy this account owns instead, kept by lib/relay-copy
+# (docs/scratch-and-pastes.md, "A drop box instead"). That form works on every runtime.
 # AIRLOCK_PASTE_DIR="/srv/agent-inbox/pastes"
 
 # Extra host directories for every box of this account, at their own paths: "DIR:ro" or
 # "DIR:rw", space-separated (a host-side script launching a box may add more in the
 # environment; both apply; .airlock/config can't). Each must be its real path, root's or yours,
-# not world-writable (group-writable is fine), every directory above it root's alone, and not
-# a system directory or the workspace. A failing entry is skipped with a warning.
+# not world-writable (group-writable is fine), every directory above it root's alone (the one
+# right above may be yours instead, if it is 0700), and not a system directory or the workspace.
+# ":rw" needs a directory root owns, or one of yours inside a 0700 directory of yours. Under
+# gVisor a box reaches only directories that are yours or that everyone may read and enter, and
+# writes only in yours (docs/dedicated-user.md). A failing entry is skipped with a warning.
 # AIRLOCK_EXTRA_MOUNTS="/srv/queue/requests:rw /srv/queue/answers:ro"
 #
 # A Claude Code managed-settings drop-in for every box of this account (a JSON object in a

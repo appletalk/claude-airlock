@@ -516,11 +516,11 @@ seed_md() { cat "$BATS_TEST_DIRNAME/../config/box-CLAUDE.md"; }
 }
 
 @test "box CLAUDE.md with the proxy's hosts and web research: rule, seeded conventions, hosts, how to ask" {
-  # the queue's lib/ (root's) and this account's own requests/ and answers/ under its box/<account>
-  # (root's, closed to others)
+  # the queue's lib/ (root's) and this account's own requests/ and answers/ in its box/<account>
+  # (the account's too, closed to everyone else)
   Q="$BATS_TEST_TMPDIR/srv/q"; B="$Q/box/$(id -un)"; mkdir -p "$B/requests" "$B/answers" "$Q/lib"
-  chmod 755 "$BATS_TEST_TMPDIR/srv" "$Q" "$Q/box" "$Q/lib"; chmod 750 "$B"; chmod 700 "$B/requests" "$B/answers"
-  rootdirs "$Q/lib"; owns 0 "$Q/box"; owns 0 "$B"
+  chmod 755 "$BATS_TEST_TMPDIR/srv" "$Q" "$Q/box" "$Q/lib"; chmod 700 "$B" "$B/requests" "$B/answers"
+  rootdirs "$Q/lib"; owns 0 "$Q/box"
   # the queue's parents as /srv's would be: root's and closed (the tmpdir's are open)
   d="$(dirname "$Q")"
   while :; do printf '755 %s\n' "$d" >> "$FAKE_OWNERS.modes"; [ "$d" = / ] && break; d="$(dirname "$d")"; done

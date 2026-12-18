@@ -49,11 +49,14 @@ if [ -f "$CONFIG_FILE" ]; then
     # shellcheck disable=SC1090
     { source "$CONFIG_FILE"; } >/dev/null 2>&1
     trap - EXIT
-    printf '%s\n%s\n%s\n%s\n%s\n%s\nend\n' "$AIRLOCK_PODMAN_NETWORK" "$AIRLOCK_DNS" "$AIRLOCK_EGRESS_MODE" "$AIRLOCK_EGRESS_PROXY" "$AIRLOCK_RUNTIME" "$AIRLOCK_RUNSC"
+    # (the host directories every box gets, for the gVisor check below: each on one line, the
+    # mounts' own line breaks as spaces; the environment's stand when the config sets none)
+    printf '%s\n%s\n%s\n%s\n%s\n%s\n%s\n%s\nend\n' "$AIRLOCK_PODMAN_NETWORK" "$AIRLOCK_DNS" "$AIRLOCK_EGRESS_MODE" "$AIRLOCK_EGRESS_PROXY" "$AIRLOCK_RUNTIME" "$AIRLOCK_RUNSC" \
+      "$(printf '%s' "${AIRLOCK_PASTE_DIR:-}" | tr '\n' ' ')" "$(printf '%s' "${AIRLOCK_EXTRA_MOUNTS:-}" | tr '\n' ' ')"
   )"
   if [ "${_cfg##*$'\n'}" = end ]; then
     { IFS= read -r PODMAN_NETWORK; IFS= read -r AIRLOCK_DNS; IFS= read -r EGRESS_MODE; IFS= read -r EGRESS_PROXY
-      IFS= read -r RUNTIME; IFS= read -r RUNSC; } <<< "$_cfg"
+      IFS= read -r RUNTIME; IFS= read -r RUNSC; IFS= read -r AIRLOCK_PASTE_DIR; IFS= read -r AIRLOCK_EXTRA_MOUNTS; } <<< "$_cfg"
   else
     warn "$CONFIG_FILE did not run to the end; testing the default network and resolvers"
   fi
@@ -128,6 +131,18 @@ if [ "$ENGINE" = "podman" ]; then
     warn "     # and load them now, so you don't have to reboot:"
     warn "     grep -v '^#' config/modules-load.d/airlock.conf | xargs -r sudo modprobe"
     warn "     (on WSL2: set systemd=true under [boot] in /etc/wsl.conf, then wsl --shutdown)"
+  fi
+fi
+
+# Directories other accounts write (a paste drop box, extra mounts, what lib/relay-copy copies
+# from): the checks on them refuse hard-linked files, and a link count can be raced. What holds
+# is the kernel's rule that an account links only files it could read and write anyway.
+if [ -n "${AIRLOCK_PASTE_DIR:-}${AIRLOCK_EXTRA_MOUNTS:-}" ]; then
+  hdr "host directories handed to boxes"
+  if [ "$(cat /proc/sys/fs/protected_hardlinks 2>/dev/null || true)" = 1 ]; then
+    ok "fs.protected_hardlinks is 1: nobody can link a file they couldn't read and write into a shared directory"
+  else
+    bad "fs.protected_hardlinks is not 1: an account that writes a shared directory can hard-link another account's file into it (sysctl fs.protected_hardlinks=1)"
   fi
 fi
 
@@ -235,8 +250,8 @@ case "$RUNTIME" in
     for _h in "${_hd[@]}"; do
       [ -d "$_h" ] || continue
       if [ "$(stat -c %u:%g "$_h")" = "$(id -u):$(id -g)" ]; then ok "$_h is this account's own: a box under gVisor reaches it"
-      elif [ -n "$(find "$_h" -maxdepth 0 -perm -005 2>/dev/null)" ]; then ok "$_h is readable by all: a box under gVisor reaches it"
-      else bad "$_h is another account's and not readable by all: a box under gVisor can't open it, and the launcher leaves it out (keep a copy of your own: docs/gvisor.md)"; fi
+      elif [ -n "$(find "$_h" -maxdepth 0 -perm -005 2>/dev/null)" ]; then ok "$_h is readable by all: a box under gVisor reaches it (read-only)"
+      else bad "$_h is not this account's own (owner and group) and not readable by all: a box under gVisor can't open it, and the launcher leaves it out (keep a copy of your own: docs/gvisor.md)"; fi
     done
     if [ "$_rok" = 1 ]; then
       # Three things the box has to show, each on a line of its own: gVisor's kernel, not the

@@ -60,18 +60,24 @@ Each entry must be:
 - not a system directory or the workspace;
 - owned by root or by the account itself;
 - not world-writable (group-writable is fine: a queue several accounts share);
-- below directories that are all root's and writable by root alone;
+- below directories that are all root's and writable by root alone (the one right above may be
+  the account's own instead, if it is closed to everyone else: mode 0700);
 - free of hard-linked files and mount points.
 
-`:rw` needs a directory root owns, or one the account owns whose parent directory is closed
-to every other account (no access for "other"): the box can open the mode of its own
-directory up, and then only that parent keeps others out. A directory named twice is mounted
-once, read-only if either entry says so.
+`:rw` needs a directory root owns, or one the account owns that sits inside a directory the
+account also owns with mode 0700. The box can open the mode of the directory it mounts up; it
+can't touch the one above, which is then what keeps every other account out. (A root-owned
+directory above doesn't count, whatever its mode: who is in its group, and its ACL, are not
+the launcher's to know.) A box that does open its directory up is refused that mount at its
+account's next launch ("world-writable") until the mode is put back; the agents' relay and
+workers put theirs back before each use. A directory named twice is mounted once, read-only if
+either entry says so.
 
 Under gVisor (`AIRLOCK_RUNTIME=runsc`) a box reaches only directories that are the account's
-own (owner and group) or that everyone may read; a group or ACL grant doesn't reach it
-([gvisor.md](gvisor.md#host-files-under-gvisor)). An entry that is neither is left out with a
-warning: hand such files over as a copy the account owns.
+own (owner and group) or that everyone may read and enter; a group or ACL grant doesn't reach
+it ([gvisor.md](gvisor.md#host-files-under-gvisor)). An entry that is neither is left out with
+a warning: hand such files over as a copy the account owns. And a box writes only in
+directories its account owns: any other `:rw` entry is mounted read-only there, and said.
 
 Entries are checked, pinned, and checked again just before the launch (a swap stops it).
 An entry that fails is skipped with a warning.

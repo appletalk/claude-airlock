@@ -147,16 +147,16 @@ launcher leaves such a paste dir out and says so. Keep a copy the reader owns an
 wherever the runtime may change:
 
 ```
-install -d -m 0750 -o root -g <reader's primary group> /srv/drop/box
-install -d -m 0700 -o <reader> -g <reader's primary group> /srv/drop/box/pastes
+install -d -m 0700 -o <reader> -g <reader's primary group> /srv/drop/box /srv/drop/box/pastes
 ```
 
-and, as the reader, outside any box, keep it the same as the writer's directory with
-`lib/relay-copy` (regular single-link files up to the cap, no link followed; what the writer
-removes goes from the copy too):
+(under a root-owned `/srv/drop`; the `box` directory above the copy is the reader's too and
+0700, so the copy is never open to anyone else.) As the reader, outside any box, keep it the
+same as the writer's directory with `lib/relay-copy` (regular files of the writer's up to the
+cap, no link followed; what the writer removes goes from the copy too):
 
 ```
-relay-copy --cap 104857600 --mode 600 mirror /srv/drop/pastes /srv/drop/box/pastes
+relay-copy --cap 104857600 --mode 600 --owner "$(id -u <writer>)" mirror /srv/drop/pastes /srv/drop/box/pastes
 ```
 
 Run it from a systemd user path unit on the writer's directory (`PathChanged=`, with a timer

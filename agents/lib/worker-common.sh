@@ -5,7 +5,7 @@
 # never reads a file a box or another user wrote: it only copies them, by relay-copy's rules (a
 # regular, single-link file under a size cap, no link followed, never parsed). Every byte from
 # the agent, the web or a Claude run is parsed in a box (agents/box/agent_web.py, in the queue's
-# lib/).
+# lib/); of a step's output the worker takes one line of a fixed shape (the check's sha256).
 #
 # A box never mounts the queue. Its user owns <queue>/box/<user>/in and out, and those are what
 # a step's box gets (in/ read-only): before a step the worker empties both and copies that id's
@@ -37,6 +37,28 @@ export PATH=/usr/local/bin:/usr/bin
 EXIT_OK=0 EXIT_ERROR=2 EXIT_HELD=10 EXIT_NO_REPORT=11 EXIT_CHANGED=12 EXIT_HIGH=20 EXIT_QUARANTINE=21
 
 mkdir -p "$STATE" "$WS"
+# Without the copier nothing can be staged: no id is touched (a missing script would otherwise
+# read as every id's own failure).
+[ -f "$COPY" ] && [ -r "$COPY" ] || { echo "$WORKER: no $COPY (the toolkit's install puts it there); nothing runs until it is" >&2; exit 1; }
+# Whose files each queue dir holds: a copy takes a file only if its owner is one of the dir's
+# writers (checked on the open file: a hard link to someone else's file keeps that owner). What a
+# step left in out/, and this worker's own log, are this user's.
+# (with its subordinate ids: whatever the runtime, a box's processes run as this user or as one
+# of those, and nobody else has them).
+ME="$(id -u)$(awk -F: -v u="$(id -un)" '$1 == u && $2 ~ /^[0-9]+$/ && $3 ~ /^[0-9]+$/ { printf ",%d-%d", $2, $2 + $3 - 1 }' /etc/subuid 2>/dev/null)"
+if [ -n "${AGENTS_WEB_TEST_UID:-}" ]; then U_AGENT=$AGENTS_WEB_TEST_UID U_OP=$AGENTS_WEB_TEST_UID U_WEB=$AGENTS_WEB_TEST_UID   # tests: one uid plays every user
+else
+    U_AGENT=$AGENTS_AGENT_UID U_WEB=$AGENTS_WEB_UID
+    U_OP="$(id -u "$AGENTS_OPERATOR")" || { echo "$WORKER: no user $AGENTS_OPERATOR; nothing runs" >&2; exit 1; }
+fi
+owners_of() {  # owners_of <queue dir>: the uids that write it
+    case "$1" in
+        requests) echo "$U_AGENT,$U_OP" ;;
+        decisions) echo "$U_OP" ;;
+        reports) echo "$U_WEB" ;;
+        *) echo "$ME" ;;
+    esac
+}
 
 # One JSON line per stage in this user's log dir: the time, id, stage, result and an exit code.
 # Every field is ours (ids are checked before they get here), so no quoting is needed.
@@ -84,6 +106,7 @@ box_step() {  # box_step <step> <args...>
 # of one step or id reaches the next. A box had out/ read-write and may have left anything there
 # (find -delete and chmod -R follow no link). If they can't be emptied, the step doesn't run,
 # and that isn't counted against the id.
+# shellcheck disable=SC2120  # stage_clear passes none
 stage_reset() {  # stage_reset [out dir...]
     local d
     [ -d "$BOX/in" ] && [ ! -L "$BOX/in" ] && [ -d "$BOX/out" ] && [ ! -L "$BOX/out" ] \
@@ -94,33 +117,53 @@ stage_reset() {  # stage_reset [out dir...]
     for d in "$@"; do mkdir -m 0700 "$BOX/out/$d" || return 1; done
 }
 
-# One input of the step, copied from the queue into in/ under the same name. A source that isn't
-# there is no failure here: the step says what it misses.
+# One input of the step, copied from the queue into in/ under the same name. Returns 0 when it
+# is there or the source isn't (no failure here: the step says what it misses); 1 when the
+# source was refused for what it is (a link, a FIFO, over the cap: its writer's doing); 75 when
+# the copy couldn't be made for any other reason (this user's in/, the copier: not the id's
+# doing, so never counted against it).
 stage_file() {  # stage_file <queue dir> <name> [<source dir, when not $QUEUE/<queue dir>>]
-    local rc=0
-    [ -d "$BOX/in/$1" ] || mkdir -m 0700 "$BOX/in/$1" || return 1
-    python3 -I "$COPY" --mode 600 file "${3:-$QUEUE/$1}" "$2" "$BOX/in/$1" || rc=$?
-    [ "$rc" = 0 ] || [ "$rc" = 3 ]
+    [ -d "$BOX/in/$1" ] || mkdir -m 0700 "$BOX/in/$1" || return 75
+    stage_copy file "${3:-$QUEUE/$1}" "$2" "$BOX/in/$1"
 }
 stage_dir() {  # stage_dir <queue dir> <id>: a directory of files (reports/<id>, quarantine/<id>)
-    local rc=0
-    [ -d "$BOX/in/$1" ] || mkdir -m 0700 "$BOX/in/$1" || return 1
-    python3 -I "$COPY" --mode 600 dir "$QUEUE/$1" "$2" "$BOX/in/$1" || rc=$?
-    [ "$rc" = 0 ] || [ "$rc" = 3 ]
+    [ -d "$BOX/in/$1" ] || mkdir -m 0700 "$BOX/in/$1" || return 75
+    stage_copy dir "$QUEUE/$1" "$2" "$BOX/in/$1"
 }
+stage_copy() {  # stage_copy file|dir <source dir> <name> <dir under in/>
+    local rc=0 err
+    err="$(python3 -I "$COPY" --mode 600 --owner "$(owners_of "${4##*/}")" "$1" -- "${@:2}" 2>&1 >/dev/null)" || rc=$?
+    case $rc in
+        0|3) return 0 ;;                                # (a missing source is not worth a line)
+        2) echo "$err" >&2; return 1 ;;
+        *) echo "$err" >&2; return 75 ;;
+    esac
+}
+# What a stage_* failure means for the id: counted when its own files were refused, logged and
+# left for the next pass otherwise.
+stage_failed() {  # stage_failed <id> <stage> <stage_* return>
+    if [ "$3" = 1 ]; then failed "$1" "$2" "$EXIT_ERROR"
+    else log_stage "$1" "$2" "its inputs could not be staged (not its doing), will retry" "$3"; fi
+}
+# After a run nothing of the last id stays in in/ and out/ (best effort: the next step empties
+# them again, or doesn't run).
+# shellcheck disable=SC2119  # no out/ dirs to make here
+stage_clear() { [ ! -d "$BOX/in" ] || [ ! -d "$BOX/out" ] || stage_reset 2>/dev/null || true; }
 
 # What the step left in out/, copied into the queue (0640, a directory 0750: the default ACLs
 # give the readers the group bits). A name the queue already has is kept, and counts as done
 # (installed before a crash), unless the copy may replace it (held/, which a re-check rewrites).
+# Anything else (the step left nothing, or not a plain file; the queue dir can't be written) is
+# a failed step, counted like one: the box ran, and its outcome did not arrive.
 install_file() {  # install_file [--replace] <queue dir> <name>
     local rep=() rc=0
     [ "$1" != --replace ] || { rep=(--replace); shift; }
-    python3 -I "$COPY" file "${rep[@]}" "$BOX/out/$1" "$2" "$QUEUE/$1" || rc=$?
+    python3 -I "$COPY" --owner "$ME" file ${rep[@]+"${rep[@]}"} -- "$BOX/out/$1" "$2" "$QUEUE/$1" || rc=$?
     [ "$rc" = 0 ] || [ "$rc" = 4 ]
 }
 install_dir() {  # install_dir <queue dir> <id>
     local rc=0
-    python3 -I "$COPY" dir "$BOX/out/$1" "$2" "$QUEUE/$1" || rc=$?
+    python3 -I "$COPY" --owner "$ME" dir -- "$BOX/out/$1" "$2" "$QUEUE/$1" || rc=$?
     [ "$rc" = 0 ] || [ "$rc" = 4 ]
 }
 

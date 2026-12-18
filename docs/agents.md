@@ -269,8 +269,10 @@ Each question goes through three steps:
 **No box mounts the queue.** The queue's directories are root's, shared between the users by
 group and ACL, and a box reaches a host directory reliably only when its own user owns it
 (under gVisor a group or ACL grant doesn't reach a box at all: [gvisor.md](gvisor.md#host-files-under-gvisor)).
-So each user has directories of its own under the queue's `box/<user>/`, and what crosses between
-users is copied on the host, by that user, where the kernel applies the groups and ACLs:
+So each user has directories of its own in the queue's `box/<user>/` (the user's too, mode
+0700, mounted by no box: whatever a box does to the directory it has, nobody else gets to it),
+and what crosses between users is copied on the host, by that user, where the kernel applies
+the groups and ACLs:
 
 - **The agent** has `box/<agent>/requests` (its boxes write new questions there) and
   `box/<agent>/answers`, and the inbox's `box/pastes`. Its relay unit (`<agent>-relay`, in its
@@ -283,8 +285,17 @@ users is copied on the host, by that user, where the kernel applies the groups a
   read-only and `out/`, and the worker installs what it wrote into the queue. A box sees one
   question's files, never the queue.
 
-Every such copy is made by `relay-copy`, which never reads a byte of what it copies: regular
-files with one link, under a size cap, no link followed, never over a name that must be new.
+Every such copy is made by `relay-copy`, which never interprets a byte of what it copies:
+regular files of the accounts that write the source directory (the owner is read from the open
+file), under a size cap, no link followed, never over a name that must be new. A report or
+request that isn't that (a link, a FIFO or a subdirectory in it, a file over the cap) never
+reaches a box: the guard quarantines it with that as its finding, the web user's worker counts
+it as a failed step.
+
+After an upgrade from a version whose boxes mounted the queue: `airlock-agents-apply` pauses
+until the agent's config names its own directories (it says which lines), and the agents' user
+managers must be restarted once (`<command> stop`, then the apply's "restart" line) before the
+relay may write its copies.
 
 `claude-agent web` alone opens a research chat for you. Keeping up with the queue:
 

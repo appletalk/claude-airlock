@@ -20,7 +20,7 @@
 # shellcheck disable=SC2016,SC2015  # sh -c '...' sh args on purpose; pass never fails
 set -uo pipefail
 [ "$(id -u)" = 0 ] || { echo "run as root (sudo $0)" >&2; exit 2; }
-for c in python3 setpriv nsenter systemd-run systemd-tmpfiles setfacl journalctl nft; do
+for c in python3 setpriv nsenter systemd-run systemd-tmpfiles setfacl getfacl journalctl nft; do
     command -v "$c" >/dev/null || { echo "host-test: $c not found" >&2; exit 2; }
 done
 # shellcheck source=/dev/null
@@ -87,6 +87,7 @@ check() {  # check ok|denied|missing <what> <user> <op> <path> [<to>]
 }
 cleanup() {
     find "$Q" "$IN" -type f -name "$TAG*" -delete 2>/dev/null
+    rm -f -- "$IN/pastes/hostcheck-$$-paste.png" "$IN/box/pastes/hostcheck-$$-paste.png"
     find "$Q" -mindepth 2 -maxdepth 2 -type d -name "$TAG-sub" -exec rm -rf --one-file-system {} + 2>/dev/null
     systemd-tmpfiles --create /etc/tmpfiles.d/airlock-agents-queue.conf /etc/tmpfiles.d/airlock-agents-inbox.conf >/dev/null 2>&1
 }
@@ -167,20 +168,23 @@ echo "== box/: what the boxes mount is each user's own, and closed to everyone e
 # No box mounts the queue dirs above: a box reaches only what its user owns (docs/gvisor.md).
 boxdirs=("$A|$Q/box/$A/requests" "$A|$Q/box/$A/answers" "$W|$Q/box/$W/in" "$W|$Q/box/$W/out" "$G|$Q/box/$G/in" "$G|$Q/box/$G/out")
 for row in "${boxdirs[@]}"; do
-    u=${row%%|*} d=${row#*|}
+    u=${row%%|*} d=${row#*|} up=${row#*|}; up=${up%/*}
     [ "$(stat -c %U:%G "$d" 2>/dev/null)" = "$u:$(id -gn "$u")" ] && pass "$d is $u's own" || fail "$d is not $u's own (owner and group)"
-    [ "$(stat -c %U:%a "${d%/*}" 2>/dev/null)" = root:750 ] && pass "${d%/*} is root's, 0750" || fail "${d%/*} is not root's 0750"
-    [ -z "$(getfacl -sp "$d" "${d%/*}" 2>/dev/null)" ] && pass "$d and the dir above carry no ACL" || fail "$d or the dir above carries an ACL"
+    # The dir above is the user's too and closed to everyone else. No box mounts it, so whatever a
+    # box does to the mode of the dir it has (0777, say), nobody else gets as far as that dir:
+    # probed here as "can't even stat it", which holds for any mode of the dir itself. (Its mode
+    # isn't changed for the test: a launch or a step during it would be refused the mount.)
+    [ "$(stat -c %U:%G:%a "$up" 2>/dev/null)" = "$u:$(id -gn "$u"):700" ] && pass "$up is $u's own, 0700" || fail "$up is not $u's own 0700"
+    [ -z "$(getfacl -sp "$d" "$up" 2>/dev/null)" ] && pass "$d and the dir above carry no ACL" || fail "$d or the dir above carries an ACL"
     check ok "$d: $u create" "$u" create "$d/$TAG-$u"
-    as "$u" chmod 0777 "$d" || fail "$u could not chmod its own $d"      # what a box could do to it
     for o in $ALL; do
         [ "$o" = "$u" ] && continue
-        check denied "$d (opened 0777 by $u): $o list" "$o" list "$d"
-        check denied "$d (opened 0777 by $u): $o create" "$o" create "$d/$TAG-$o"
-        check denied "$d (opened 0777 by $u): $o read $u's file" "$o" read "$d/$TAG-$u"
+        check denied "$up: $o list" "$o" list "$up"
+        check denied "$d: $o can't reach it, whatever its mode" "$o" stat "$d"
+        check denied "$d: $o read $u's file" "$o" read "$d/$TAG-$u"
+        check denied "$d: $o create" "$o" create "$d/$TAG-$o"
     done
-    as "$u" chmod 0700 "$d"
-    check denied "$u can't move its $d away" "$u" rename "$d" "$d.$TAG-moved"
+    check denied "$u can't move $up away" "$u" rename "$up" "$up.$TAG-moved"
 done
 for u in $USERS; do check denied "$u create in $Q/box" "$u" create "$Q/box/$TAG-$u"; done
 
@@ -199,13 +203,17 @@ for u in $W $G; do
     check denied "$u create in airlock/" "$u" create "$IN/airlock/$TAG-$u"
     check denied "$u list pastes/" "$u" list "$IN/pastes"
 done
-# What $A's boxes mount: its own copy of the pastes (its relay keeps it), closed to everyone else.
+# What $A's boxes mount: its own copy of the pastes (its relay keeps it), in a dir of its own
+# closed to everyone else (as the queue's box/ dirs above).
 [ "$(stat -c %U:%G "$IN/box/pastes" 2>/dev/null)" = "$A:$(id -gn "$A")" ] && pass "$IN/box/pastes is $A's own" || fail "$IN/box/pastes is not $A's own"
-[ "$(stat -c %U:%a "$IN/box" 2>/dev/null)" = root:750 ] && pass "$IN/box is root's, 0750" || fail "$IN/box is not root's 0750"
+[ "$(stat -c %U:%G:%a "$IN/box" 2>/dev/null)" = "$A:$(id -gn "$A"):700" ] && pass "$IN/box is $A's own, 0700" || fail "$IN/box is not $A's own 0700"
+[ -z "$(getfacl -sp "$IN/box" "$IN/box/pastes" 2>/dev/null)" ] && pass "$IN/box and box/pastes carry no ACL" || fail "$IN/box or box/pastes carries an ACL"
 check ok "$A create in box/pastes" "$A" create "$IN/box/pastes/$TAG-$A"
-as "$A" chmod 0777 "$IN/box/pastes"
-for o in $ALL; do [ "$o" = "$A" ] || check denied "box/pastes (opened 0777 by $A): $o list" "$o" list "$IN/box/pastes"; done
-as "$A" chmod 0700 "$IN/box/pastes"
+for o in $ALL; do
+    [ "$o" = "$A" ] && continue
+    check denied "$IN/box: $o list" "$o" list "$IN/box"
+    check denied "box/pastes: $o can't reach it, whatever its mode" "$o" stat "$IN/box/pastes"
+done
 for l in default.target.wants/$A-relay.path timers.target.wants/$A-relay.timer; do
     [ "$(readlink "/etc/systemd/user/$l")" = "/etc/systemd/user/${l#*/}" ] && pass "$l enabled" \
         || fail "$l not enabled (sudo airlock-agents-apply --confirm)"
@@ -213,14 +221,24 @@ done
 for unit in "$A-relay.path" "$A-relay.timer"; do
     expect yes "$A: $unit active in its manager" systemctl --user -M "$A@" is-active --quiet "$unit"
 done
-# The relay end to end: a paste the operator drops reaches $A's copy, and goes from it when it goes.
-as "$OP" sh -c 'echo p > "$1" && chmod 0640 "$1"' sh "$IN/pastes/$TAG-paste" || fail "$OP could not write a paste probe"
-for _ in $(seq 20); do [ -e "$IN/box/pastes/$TAG-paste" ] && break; sleep 1; done
-expect yes "a paste reaches $A's own copy within 20 s (its relay)" test -f "$IN/box/pastes/$TAG-paste"
-[ "$(stat -c %U:%a "$IN/box/pastes/$TAG-paste" 2>/dev/null)" = "$A:600" ] && pass "the copy is $A's, 0600" || fail "the copy is not $A's 0600"
-rm -f "$IN/pastes/$TAG-paste"
-for _ in $(seq 20); do [ -e "$IN/box/pastes/$TAG-paste" ] || break; sleep 1; done
-expect no "a paste removed goes from $A's copy within 20 s" test -e "$IN/box/pastes/$TAG-paste"
+# The relay end to end: a paste the operator drops reaches $A's copy, and goes from it when it
+# goes. (A name of its own: the copy takes no dot names, which every other probe here has.)
+PASTE="hostcheck-$$-paste.png"
+as "$OP" sh -c 'echo p > "$1" && chmod 0640 "$1"' sh "$IN/pastes/$PASTE" || fail "$OP could not write a paste probe"
+for _ in $(seq 20); do [ -e "$IN/box/pastes/$PASTE" ] && break; sleep 1; done
+expect yes "a paste reaches $A's own copy within 20 s (its relay)" test -f "$IN/box/pastes/$PASTE"
+[ "$(stat -c %U:%a "$IN/box/pastes/$PASTE" 2>/dev/null)" = "$A:600" ] && pass "the copy is $A's, 0600" || fail "the copy is not $A's 0600"
+# one that isn't the operator's is not taken (the relay copies only its writer's files)
+as "$A" sh -c 'echo p > "$1"' sh "$IN/box/pastes/$TAG-direct" 2>/dev/null
+rm -f "$IN/pastes/$PASTE"
+for _ in $(seq 20); do [ -e "$IN/box/pastes/$PASTE" ] || break; sleep 1; done
+expect no "a paste removed goes from $A's copy within 20 s" test -e "$IN/box/pastes/$PASTE"
+expect no "and what was in the copy but never in pastes/ is gone with it" test -e "$IN/box/pastes/$TAG-direct"
+# The relay isn't started by its own writes (a start every 2 minutes, and one per change).
+n="$(journalctl USER_UNIT="$A-relay.service" --since -10min -o cat 2>/dev/null | grep -c '^Started ' || true)"
+[ "${n:-0}" -le 30 ] && pass "$A's relay started $n time(s) in 10 minutes (not spinning)" || fail "$A's relay started $n times in 10 minutes: it triggers itself"
+[ "$(cat /proc/sys/fs/protected_hardlinks 2>/dev/null)" = 1 ] && pass "fs.protected_hardlinks is 1 (nobody links a file they couldn't read and write into a dir a copy reads)" \
+    || fail "fs.protected_hardlinks is not 1: an account can hard-link another's file into a shared dir, and the copies' link count check can be raced"
 # Every directory $A's config hands its boxes is $A's own, or root's and readable by all (lib/).
 conf=/etc/claude-airlock/agents/$A.conf
 # shellcheck disable=SC2013  # the entries are words on one line
@@ -404,6 +422,14 @@ for spec in $users; do
         if [ "$u" = "$W" ]; then rw="held reports log/$W box/$W/in box/$W/out"; else rw="answers quarantine log/$G box/$G/in box/$G/out"; fi
         for q in $rw; do mcheck ok "user@$n: writes $q/" "$u" create "$Q/$q/$TAG-w"; done
         rm -f "/home/$u/$TAG-w" "/run/user/$n/$TAG-w"
+    else
+        # the agent's relay runs here: its own copies and, with web research, the queue's requests/
+        mcheck ok "user@$n: writes its own copy of the pastes" "$u" create "$IN/box/pastes/$TAG-w"
+        mcheck rofs denied "user@$n: no writing into $IN/pastes" "$u" create "$IN/pastes/$TAG-mgr"
+        if [ -n "$W" ]; then
+            for q in requests "box/$A/requests" "box/$A/answers"; do mcheck ok "user@$n: writes $q/" "$u" create "$Q/$q/$TAG-w"; done
+            mcheck rofs denied "user@$n: no writing into $Q/answers" "$u" create "$Q/answers/$TAG-mgr"
+        fi
     fi
     expect yes "user@$n: a rootless podman box runs (${img[$u]})" \
         systemd-run --user -M "$u@" --wait --pipe --quiet --collect --expand-environment=no -- podman run --rm --network none --entrypoint /bin/true "${img[$u]}"

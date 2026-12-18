@@ -45,7 +45,10 @@ def ask(question, why, asked_by):
            "created": now.strftime("%Y-%m-%dT%H:%M:%SZ")}
     # The operator asks from the host, straight into the queue; the agent into its own directory.
     where = QUEUE if asked_by == OPERATOR else BOX
-    d = os.open(os.path.join(where, "requests"), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        d = os.open(os.path.join(where, "requests"), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError as e:
+        sys.exit(f"web.py: no {where}/requests to ask {asked_by}'s question in ({e.strerror})")
     tmp = f".{rid}.tmp-{secrets.token_hex(4)}"
     fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=d)
     try:
@@ -58,7 +61,10 @@ def ask(question, why, asked_by):
 
 
 def read_answer(rid):
-    d = os.open(os.path.join(BOX, "answers"), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        d = os.open(os.path.join(BOX, "answers"), os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except OSError as e:
+        sys.exit(f"web.py: no {BOX}/answers to read ({e.strerror}); tell {OPERATOR}")
     try:
         fd = os.open(rid + ".md", os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=d)
     except FileNotFoundError:

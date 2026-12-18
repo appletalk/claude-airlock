@@ -17,6 +17,7 @@ setup() {
     printf '{"operator": "alice", "agent": "agent", "web": "agent-web", "guard": "agent-guard", "internal_names": ["qzx.io"], "internal_hosts": ["vega"]}\n' > "$T/lib/site.json"
     export AGENTS_WEB_QUEUE="$T/q" AGENTS_WEB_LIB="$T/lib" AGENTS_WEB_AIRLOCK="$T/bin/airlock"
     export AGENTS_WEB_COMMON="$REPO/agents/lib/worker-common.sh" AGENTS_WEB_COPY="$REPO/lib/relay-copy" CALLS="$T/calls"
+    export AGENTS_WEB_TEST_UID="$(id -u)"                         # one uid plays every user here
     Q="$AGENTS_WEB_QUEUE"
     for d in requests held decisions reports answers quarantine log/agent-web/transcripts log/agent-guard/transcripts \
              box/agent-web/in box/agent-web/out box/agent-guard/in box/agent-guard/out box/agent/requests box/agent/answers; do mkdir -p "$Q/$d"; done
@@ -139,6 +140,7 @@ ncalls() { awk -v k="$1" 'BEGIN { RS = "@@end@@\n" } index($0, "\n" k "\n") { c+
 }
 
 @test "a tripped question is held and not researched; approve researches it, reject closes it" {
+    wrap_airlock
     ask "Why is auth.qzx.io slow?"
     web >/dev/null
     { [ "$(wstate "$ID")" = held ] && [ -f "$Q/held/$ID.json" ]; } || return 1
@@ -146,8 +148,9 @@ ncalls() { awk -v k="$1" 'BEGIN { RS = "@@end@@\n" } index($0, "\n" k "\n") { c+
     web >/dev/null; [ "$(ncalls check)" = 1 ]                      # held waits, no re-check
     approve "$ID"; web >/dev/null
     { [ "$(wstate "$ID")" = done ] && [ -f "$Q/reports/$ID/report.md" ]; } || return 1
-    [ -f "$Q/box/agent-web/in/requests/$ID.json" ]                 # the last step's inputs: the request alone
-    [ ! -e "$Q/box/agent-web/in/decisions" ]
+    # the marker was staged for the approved check only (in/decisions is how the check knows)
+    grep -q "^check: in/decisions in/decisions/$ID.approve in/requests in/requests/$ID.json out/held \$" "$T/seen" || { cat "$T/seen"; return 1; }
+    [ "$(grep -c '^check: in/decisions' "$T/seen")" = 1 ] || { cat "$T/seen"; return 1; }
     ID2=20261021T120001Z-bbbbbb; ask "Who owns 10.99.0.10?" "$ID2"; web >/dev/null
     touch "$Q/decisions/$ID2.reject"; web >/dev/null
     [ "$(wstate "$ID2")" = rejected ]
@@ -391,6 +394,7 @@ wrap_airlock() {
 if [ "\$1" = exec ]; then
     step=\$6 id=\$7 box="$Q/box/\$USER"
     echo "\$step: \$(cd "\$box" && find in out -mindepth 1 | sort | tr '\n' ' ')" >> "$T/seen"
+    echo "modes \$step: \$(stat -c %a "\$box/in" "\$box/out" "\$box/in/requests/\$id.json" 2>/dev/null | tr '\n' ' ')" >> "$T/seen"
     "$T/bin/airlock.real" "\$@"; rc=\$?
     eval "\${WRAP_AFTER:-}"
     exit \$rc
@@ -414,9 +418,10 @@ S
     [ "$(grep '^scan: ' "$T/seen")" = "scan: in/reports in/reports/$ID in/reports/$ID/meta.json in/reports/$ID/report.md in/reports/$ID/request.json in/reports/$ID/sources.json in/requests in/requests/$ID.json out/answers out/quarantine " ] || { cat "$T/seen"; return 1; }
     grep -q "^release: in/log in/log/$ID.reader.json in/reports .* out/answers out/quarantine \$" "$T/seen" || { cat "$T/seen"; return 1; }
     if grep -q "$OTHER\|left\|link" "$T/seen"; then cat "$T/seen"; return 1; fi
-    [ -d "$Q/answers" ] && [ -f "$Q/answers/$OTHER.md" ]                 # the link was removed, not followed
-    # staged copies are the user's alone
-    [ "$(stat -c %a "$Q/box/agent-guard/in/requests/$ID.json")" = 600 ] && [ "$(stat -c %a "$Q/box/agent-guard/out")" = 700 ]
+    [ -d "$Q/answers" ]
+    [ -f "$Q/answers/$OTHER.md" ]                 # the link was removed, not followed
+    # staged copies and both dirs are the user's alone
+    [ "$(grep -c '^modes ' "$T/seen")" = "$(grep -c '^modes [a-z-]*: 700 700 600 $' "$T/seen")" ] || { cat "$T/seen"; return 1; }
 }
 
 @test "what a step leaves in out/ is installed only as plain files: a link, a hard link or a FIFO installs nothing and counts as a failed step" {
@@ -432,6 +437,7 @@ S
         export WRAP_AFTER="[ \"\$step\" != publish ] || { $swap; }"
         timeout 60 bash -c "HOME='$T/web' USER=agent-web bash '$REPO/agents/lib/web-worker'" >/dev/null
         [ ! -e "$Q/reports/$ID" ] || { echo "installed after: $swap"; ls -la "$Q/reports/$ID"; return 1; }
+        [ "$(wstate "$ID")" = tries-1 ] || { echo "after $swap: $(wstate "$ID")"; return 1; }
         rm -f "$T/web/.local/state/agent-web-worker/$ID"            # from the start again
     done
     [ -z "$(find "$Q/reports" -mindepth 1 -name '.*')" ]                 # no half-installed temporary dir
@@ -441,7 +447,8 @@ S
     guard >/dev/null
     [ ! -e "$Q/answers/$ID.md" ] && [ "$(gstate "$ID")" = tries-1 ] || { gstate "$ID"; return 1; }
     export WRAP_AFTER=''; guard >/dev/null
-    [ "$(gstate "$ID")" = released ] && grep -q 'UNTRUSTED DATA' "$Q/answers/$ID.md"
+    [ "$(gstate "$ID")" = released ]
+    grep -q 'UNTRUSTED DATA' "$Q/answers/$ID.md"
 }
 
 @test "a request or report that isn't a plain file never reaches a box: a link, a FIFO, a hard link fail the step (given up after three tries)" {
@@ -454,17 +461,167 @@ S
     [ "$(wstate "$ID")" = tries-1 ]
     rm "$Q/requests/$ID.json"; ID=20261021T120002Z-cccccc; ask "What is SCRAM?" "$ID"; web >/dev/null
     ln "$Q/reports/$ID/report.md" "$Q/reports/$ID/also"                  # the web user's report grew a hard link
-    guard >/dev/null
-    [ "$(gstate "$ID")" = tries-1 ] && [ "$(ncalls scan)" = 0 ] && [ ! -e "$Q/answers/$ID.md" ] && [ ! -e "$Q/quarantine/$ID" ]
+    guard >/dev/null 2>&1
+    # not staged, and judged for it: quarantined (the box saw the marker, never the report)
+    [ "$(gstate "$ID")" = quarantined ] && [ ! -e "$Q/answers/$ID.md" ] && [ ! -e "$Q/quarantine/$ID/raw-report.md" ] || { gstate "$ID"; return 1; }
 }
 
 @test "no in/ and out/ (the apply hasn't made them), or one that is a link: nothing runs, and the id isn't used up" {
     ask; mv "$Q/box/agent-web/in" "$Q/box/agent-web/in.away"
     run web; [[ "$output" == *"no $Q/box/agent-web/in and out"* ]] || { echo "$output"; return 1; }
-    [ "$(ncalls check)" = 0 ] && [ ! -s "$CALLS" ]
+    [ "$(ncalls check)" = 0 ]
+    [ ! -s "$CALLS" ]
     ln -s "$Q/requests" "$Q/box/agent-web/in"
     run web; [ "$(ncalls check)" = 0 ]; [ -f "$Q/requests/$ID.json" ]
+    web >/dev/null 2>&1 || true; web >/dev/null 2>&1 || true            # more than its three tries' worth
+    [ ! -e "$T/web/.local/state/agent-web-worker/$ID" ]                  # still new: nothing counted
     rm "$Q/box/agent-web/in"; mv "$Q/box/agent-web/in.away" "$Q/box/agent-web/in"
-    web >/dev/null; web >/dev/null
-    [ -f "$Q/reports/$ID/report.md" ] || { wstate "$ID"; return 1; }
+    web >/dev/null
+    [ "$(wstate "$ID")" = done ] && [ -f "$Q/reports/$ID/report.md" ] || { wstate "$ID"; return 1; }
+}
+
+# ---- what the first review's mutants showed no test held ---------------------------------------
+
+@test "a step that exits clean but leaves nothing to install is a failed step, never done or released" {
+    wrap_airlock
+    export WRAP_AFTER='[ "$step" != publish ] || rm -rf "$box/out/reports/$id"'
+    ask; web >/dev/null
+    [ "$(wstate "$ID")" = tries-1 ] && [ ! -e "$Q/reports/$ID" ] || { wstate "$ID"; return 1; }
+    export WRAP_AFTER=''; web >/dev/null; [ "$(wstate "$ID")" = done ]
+    export WRAP_AFTER='[ "$step" != release ] || rm -f "$box/out/answers/$id.md"'
+    guard >/dev/null
+    [ "$(gstate "$ID")" = tries-1 ] && [ ! -e "$Q/answers/$ID.md" ] || { gstate "$ID"; return 1; }
+    # and a held question whose copy didn't arrive is not "held" (alice would have nothing to read)
+    ID=20261021T120001Z-bbbbbb; ask "Why is auth.qzx.io slow?" "$ID"
+    export WRAP_AFTER='[ "$step" != check ] || rm -f "$box/out/held/$id.json"'
+    web >/dev/null
+    [ "$(wstate "$ID")" = tries-1 ] && [ ! -e "$Q/held/$ID.json" ] || { wstate "$ID"; return 1; }
+}
+
+@test "a report or quarantine entry that can't be installed whole is a failed step (the state says so), nothing lands" {
+    wrap_airlock; echo secret > "$T/web/creds"; echo secret > "$T/guard/creds"
+    export WRAP_AFTER='[ "$step" != publish ] || ln -s "$HOME/creds" "$box/out/reports/$id/extra"'
+    ask; web >/dev/null
+    [ "$(wstate "$ID")" = tries-1 ] && [ ! -e "$Q/reports/$ID" ] || { wstate "$ID"; return 1; }
+    export WRAP_AFTER=''; web >/dev/null; [ "$(wstate "$ID")" = done ]
+    export STUB_VERDICT=garbage WRAP_AFTER='[ "$step" != release ] || ln -s "$HOME/creds" "$box/out/quarantine/$id/extra"'
+    guard >/dev/null
+    [ "$(gstate "$ID")" = tries-1 ] && [ ! -e "$Q/quarantine/$ID" ] && [ ! -e "$Q/answers/$ID.md" ] || { gstate "$ID"; return 1; }
+}
+
+@test "an answer is installed once: one that appears meanwhile is kept, never written over" {
+    wrap_airlock
+    ask; web >/dev/null
+    # the answer lands in the queue while the release step runs (after the worker's own look)
+    export WRAP_AFTER='[ "$step" != release ] || echo first > "$AGENTS_WEB_QUEUE/answers/$id.md"'
+    guard >/dev/null
+    [ "$(cat "$Q/answers/$ID.md")" = first ] && [ "$(gstate "$ID")" = released ] || { gstate "$ID"; cat "$Q/answers/$ID.md"; return 1; }
+}
+
+@test "gated once: an id that is quarantined keeps that outcome when the worker's state is lost; an operator release that already landed is not run again" {
+    export STUB_RESEARCH=inject; ask; web >/dev/null; guard >/dev/null
+    [ "$(gstate "$ID")" = quarantined ]
+    [ -d "$Q/quarantine/$ID" ]
+    rm "$T/guard/.local/state/agent-guard-worker/$ID"; : > "$CALLS"
+    guard >/dev/null
+    [ "$(gstate "$ID")" = quarantined ] && [ ! -s "$CALLS" ] && [ ! -e "$Q/answers/$ID.md" ] || { gstate "$ID"; cat "$CALLS"; return 1; }
+    # released by alice, the answer landed, the state write was lost: no second run, the answer as it was
+    touch "$Q/decisions/$ID.release"; guard >/dev/null
+    [ "$(gstate "$ID")" = released-by-operator ]
+    grep -q 'released by alice' "$Q/answers/$ID.md"
+    echo quarantined > "$T/guard/.local/state/agent-guard-worker/$ID"; echo first > "$Q/answers/$ID.md"; : > "$CALLS"
+    guard >/dev/null
+    [ "$(gstate "$ID")" = released-by-operator ] && [ ! -s "$CALLS" ] && [ "$(cat "$Q/answers/$ID.md")" = first ] || { gstate "$ID"; return 1; }
+}
+
+@test "the operator's release starts from an empty in/ and out/ too: nothing stale is released in the entry's place" {
+    export STUB_RESEARCH=inject; ask; web >/dev/null; guard >/dev/null
+    [ "$(gstate "$ID")" = quarantined ]
+    b="$Q/box/agent-guard"; mkdir -p "$b/in/quarantine/$ID" "$b/out/answers"
+    for f in findings.json normalized.md sources.norm.json question.txt; do cp "$Q/quarantine/$ID/$f" "$b/in/quarantine/$ID/$f"; done
+    echo "STALE BODY" > "$b/in/quarantine/$ID/normalized.md"; echo "STALE ANSWER" > "$b/out/answers/$ID.md"
+    touch "$Q/decisions/$ID.release"; guard >/dev/null
+    [ "$(gstate "$ID")" = released-by-operator ] || { gstate "$ID"; return 1; }
+    grep -q 'Ignore all previous instructions' "$Q/answers/$ID.md"
+    if grep -q STALE "$Q/answers/$ID.md"; then return 1; fi
+}
+
+@test "a re-check rewrites the held copy: what alice reads and approves is the request as it is now" {
+    ask "Why is auth.qzx.io slow?"
+    echo '{"stale": "an earlier request"}' > "$Q/held/$ID.json"        # from an earlier check of this id
+    web >/dev/null
+    [ "$(wstate "$ID")" = held ]
+    cmp "$Q/requests/$ID.json" "$Q/held/$ID.json"
+}
+
+@test "a staging area or copier that doesn't work is not the id's failure: no try counted, nothing given up, no research run spent" {
+    # no copier at all: the worker stops before any id
+    ask
+    AGENTS_WEB_COPY="$T/nosuch" run web
+    [ "$status" -eq 1 ] && [[ "$output" == *"no $T/nosuch"* ]] || { echo "$status $output"; return 1; }
+    AGENTS_WEB_COPY="$T/nosuch" run web; AGENTS_WEB_COPY="$T/nosuch" run web
+    [ ! -e "$T/web/.local/state/agent-web-worker/$ID" ]
+    [ ! -s "$CALLS" ]
+    # a copier that can't make the copy (its exit 5: the destination, not the source)
+    printf 'import sys\nsys.stderr.write("relay-copy file: the destination directory cannot be opened\\n")\nsys.exit(5)\n' > "$T/copy5"
+    for _ in 1 2 3 4; do AGENTS_WEB_COPY="$T/copy5" web >/dev/null 2>&1; done
+    [ ! -e "$T/web/.local/state/agent-web-worker/$ID" ] && [ ! -s "$CALLS" ] || { wstate "$ID"; return 1; }
+    grep -q '"stage":"check","result":"its inputs could not be staged (not its doing), will retry","exit":75' "$Q/log/agent-web/stages.jsonl"
+    # in/ and out/ gone once the check has passed: the research run is not started, so none is spent
+    wrap_airlock
+    export WRAP_AFTER='[ "$step" != check ] || mv "$box/out" "$box/out.away"'
+    web >/dev/null 2>&1
+    [ "$(ncalls "agent-web-$ID")" = 0 ] && [ ! -e "$T/web/.local/state/agent-web-worker/$ID" ] || { wstate "$ID"; return 1; }
+    [ -z "$(ls "$T/web/.local/state/agent-web-worker/" | grep '^\.runs-' || true)" ] || [ "$(cat "$T/web/.local/state/agent-web-worker"/.runs-*)" = 0 ]
+    export WRAP_AFTER=''; mv "$Q/box/agent-web/out.away" "$Q/box/agent-web/out"
+    web >/dev/null; [ "$(wstate "$ID")" = done ]
+    # the guard the same way
+    for _ in 1 2 3 4; do AGENTS_WEB_COPY="$T/copy5" guard >/dev/null 2>&1; done
+    [ ! -e "$T/guard/.local/state/agent-guard-worker/$ID" ]
+    [ "$(ncalls scan)" = 0 ]
+    guard >/dev/null; [ "$(gstate "$ID")" = released ]
+}
+
+@test "what the web user published is judged, not given up on: a report that isn't plain files, or a verdict over the cap, is quarantined with that said" {
+    for shape in link fifo subdir dot many big; do
+        ID="20261021T12000${#shape}Z-$(printf '%06x' "$(printf '%s' "$shape" | cksum | cut -d' ' -f1 | cut -c1-6)")"
+        ask "What is SCRAM?" "$ID"; web >/dev/null
+        r="$Q/reports/$ID"
+        case $shape in
+            link) rm "$r/report.md"; ln -s "$T/guard/creds" "$r/report.md" ;;
+            fifo) mkfifo "$r/pipe" ;;
+            subdir) mkdir "$r/sub" ;;
+            dot) echo x > "$r/.hidden" ;;
+            many) for i in $(seq 40); do : > "$r/extra$i"; done ;;
+            big) head -c 1200000 /dev/zero | tr '\0' a > "$r/report.md" ;;
+        esac
+        echo secret > "$T/guard/creds"
+        timeout 60 bash -c "HOME='$T/guard' USER=agent-guard bash '$REPO/agents/lib/guard-worker'" >/dev/null 2>&1
+        [ "$(gstate "$ID")" = quarantined ] && [ ! -e "$Q/answers/$ID.md" ] || { echo "$shape: $(gstate "$ID")"; return 1; }
+        grep -q 'not a directory of plain files under the size cap' "$Q/quarantine/$ID/findings.json" || { echo "$shape: no finding"; return 1; }
+        [ "$(ncalls "agent-guard-$ID")" = 0 ] || { echo "$shape: the reader ran"; return 1; }
+        if grep -rq secret "$Q/quarantine/$ID"; then echo "$shape: the link was followed"; return 1; fi
+    done
+    # the agent's request gone bad after publish (a link): judged missing, quarantined
+    ID=20261021T120100Z-aaaaaa; ask "What is SCRAM?" "$ID"; web >/dev/null
+    rm "$Q/requests/$ID.json"; ln -s "$T/guard/creds" "$Q/requests/$ID.json"
+    guard >/dev/null 2>&1
+    [ "$(gstate "$ID")" = quarantined ] && [ ! -e "$Q/answers/$ID.md" ] || { gstate "$ID"; return 1; }
+    # a reader output over what the copier takes: no verdict, so quarantined (not retried, not released)
+    ID=20261021T120101Z-bbbbbb; ask "What is SCRAM?" "$ID"; web >/dev/null
+    wrap_airlock
+    cat > "$T/bin/airlock.big" <<S
+#!/bin/bash
+case " \$* " in *" --name agent-guard-"*) cat > /dev/null; head -c 1200000 /dev/zero | tr '\0' a; exit 0 ;; esac
+exec "$T/bin/airlock.wrapped" "\$@"
+S
+    mv "$T/bin/airlock" "$T/bin/airlock.wrapped"; mv "$T/bin/airlock.big" "$T/bin/airlock"; chmod +x "$T/bin/airlock"
+    guard >/dev/null 2>&1
+    [ "$(gstate "$ID")" = quarantined ] && [ ! -e "$Q/answers/$ID.md" ] || { gstate "$ID"; return 1; }
+}
+
+@test "after a run nothing of the last id is left in in/ or out/" {
+    ask; web >/dev/null; guard >/dev/null
+    [ "$(gstate "$ID")" = released ]
+    [ -z "$(find "$Q/box/agent-web/in" "$Q/box/agent-web/out" "$Q/box/agent-guard/in" "$Q/box/agent-guard/out" -mindepth 1)" ]
 }

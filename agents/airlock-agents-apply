@@ -472,9 +472,10 @@ D $INBOX/pastes   2750 $OPERATOR ${UID_OF[agent]} 1d
 D $INBOX/airlock  2750 $OPERATOR ${UID_OF[agent]} 1d
 # What $AGENT's boxes mount instead of pastes/: its own copy, kept the same by its relay unit
 # ($AGENT-relay, in its user manager). A box reaches a host directory reliably only when its
-# user owns it (under gVisor a group grant doesn't reach a box). The directory above is root's
-# and closed to others, so nothing the box does to its own directory opens it to anyone.
-d $INBOX/box        0750 root ${UID_OF[agent]} -
+# user owns it (under gVisor a group grant doesn't reach a box). The directory above is the
+# agent's too and closed to everyone else; no box mounts it, so nothing a box does to the
+# directory it does mount opens it to anyone.
+d $INBOX/box        0700 ${UID_OF[agent]} ${UID_OF[agent]} -
 D $INBOX/box/pastes 0700 ${UID_OF[agent]} ${UID_OF[agent]} -
 EOF
     # The ACL is always replaced, so readers taken out of agents.conf lose their entries.
@@ -516,19 +517,20 @@ $QUEUE/log/$GUARD 3770 $qg user:$qo:r-x default:user:$qo:r--
 $QUEUE/log/$GUARD/transcripts 2770 $qg user:$qo:r-x default:user:$qo:r--
 EOF
 }
-# What the boxes mount instead of the queue: path mode owner group, by number. Each user's own
-# directories under a root-owned <queue>/box/<user> that is closed to others (so nothing a box
-# does to its own directory opens it to anyone): the agent's requests/ (its boxes write new
-# questions there) and answers/ (a copy of the queue's), which its relay unit moves and mirrors;
-# the web and guard users' in/ and out/, which their workers fill and empty around every step.
+# What the boxes mount instead of the queue: path mode owner group, by number, and whether a
+# box mounts it. Each user's own directories, in a <queue>/box/<user> that is the user's too and
+# closed to everyone else (0700; no box mounts that one, so nothing a box does to the directory
+# it does mount opens it to anyone): the agent's requests/ (its boxes write new questions
+# there) and answers/ (a copy of the queue's), which its relay unit moves and mirrors; the web
+# and guard users' in/ and out/, which their workers fill and empty around every step.
 box_dirs() {
     local r u id
-    echo "$QUEUE/box 0755 0 0"
+    echo "$QUEUE/box 0755 0 0 -"
     for r in agent web guard; do
         u=${NAME[$r]} id=${UID_OF[$r]}
-        echo "$QUEUE/box/$u 0750 0 $id"
-        if [ "$r" = agent ]; then echo "$QUEUE/box/$u/requests 0700 $id $id"; echo "$QUEUE/box/$u/answers 0700 $id $id"
-        else echo "$QUEUE/box/$u/in 0700 $id $id"; echo "$QUEUE/box/$u/out 0700 $id $id"; fi
+        echo "$QUEUE/box/$u 0700 $id $id -"
+        if [ "$r" = agent ]; then echo "$QUEUE/box/$u/requests 0700 $id $id mounted"; echo "$QUEUE/box/$u/answers 0700 $id $id mounted"
+        else echo "$QUEUE/box/$u/in 0700 $id $id mounted"; echo "$QUEUE/box/$u/out 0700 $id $id mounted"; fi
     done
 }
 render_queue_tmpfiles() {
@@ -562,7 +564,7 @@ EOF
 # directories here, and what crosses between users is copied on the host by that user's worker
 # or relay unit, where the groups and ACLs above do apply.
 EOF
-    while read -r p m o g; do printf 'd %-40s %s %s %s -\n' "$p" "$m" "${o/#0/root}" "${g/#0/root}"; done < <(box_dirs)
+    while read -r p m o g _; do printf 'd %-40s %s %s %s -\n' "$p" "$m" "${o/#0/root}" "${g/#0/root}"; done < <(box_dirs)
 }
 
 render_nft() {
@@ -1854,11 +1856,16 @@ done
 # (Its boxes mount its own directories under the queue's box/, never the queue: its relay unit
 # moves and mirrors between the two.)
 if [ "$WEB_ON" = 1 ] && [ -f "$ROOT$ETC/$AGENT.conf" ] && ! grep -q "^AIRLOCK_EXTRA_MOUNTS=.*$QUEUE/box/$AGENT/requests:rw" "$ROOT$ETC/$AGENT.conf"; then
-    pause "$ETC/$AGENT.conf doesn't mount $AGENT's queue directories, so $AGENT can't ask: set AIRLOCK_EXTRA_MOUNTS=\"$QUEUE/box/$AGENT/requests:rw $QUEUE/box/$AGENT/answers:ro $QUEUE/lib:ro\" (and no $QUEUE/requests or $QUEUE/answers: a box no longer mounts those)"
+    pause "$ETC/$AGENT.conf doesn't mount $AGENT's queue directories, so $AGENT can't ask: set AIRLOCK_EXTRA_MOUNTS=\"$QUEUE/box/$AGENT/requests:rw $QUEUE/box/$AGENT/answers:ro $QUEUE/lib:ro\""
 fi
-# And the copy of the pastes that is its own, not the operator's drop dir.
-if [ -f "$ROOT$ETC/$AGENT.conf" ] && grep -Eq "^AIRLOCK_PASTE_DIR=[\"']?$INBOX/pastes/?[\"']?[[:space:]]*(#.*)?\$" "$ROOT$ETC/$AGENT.conf"; then
-    pause "$ETC/$AGENT.conf has AIRLOCK_PASTE_DIR=$INBOX/pastes, which $AGENT's boxes no longer mount: set AIRLOCK_PASTE_DIR=$INBOX/box/pastes ($AGENT's own copy, kept by its relay unit)"
+# And nothing in it still hands its boxes the queue itself or the operator's drop dir (a config
+# from before boxes had directories of their own, or one moved only in part): any line that
+# isn't a comment and names one of those directories.
+if [ -f "$ROOT$ETC/$AGENT.conf" ]; then
+    old="$INBOX/pastes"; [ "$WEB_ON" = 0 ] || old="$old|$QUEUE/(requests|held|decisions|reports|answers|quarantine|log)"
+    if grep -Eq "(^|[=\"' ])($old)(/|[:\"' ]|\$)" < <(grep -Ev '^[[:space:]]*(#|$)' "$ROOT$ETC/$AGENT.conf"); then
+        pause "$ETC/$AGENT.conf still names $INBOX/pastes${QUEUE:+ or a directory of the queue itself ($QUEUE/requests, $QUEUE/answers, ...)}, which $AGENT's boxes no longer mount: its boxes get its own copies, AIRLOCK_PASTE_DIR=$INBOX/box/pastes${QUEUE:+ and $QUEUE/box/$AGENT/requests:rw $QUEUE/box/$AGENT/answers:ro} (its relay unit keeps them)"
+    fi
 fi
 
 # Files it would write must be its own: rendered by it before (in its manifest), or carrying its
@@ -2264,7 +2271,7 @@ fi
 if [ "$(stat -c %u:%g:%a "$ROOT$INBOX" 2>/dev/null)" = "0:0:755" ] \
         && [ "$(stat -c %u:%g:%a "$ROOT$INBOX/pastes" 2>/dev/null)" = "$OP_UID:${UID_OF[agent]}:2750" ] \
         && [ "$(stat -c %u:%g:%a "$ROOT$INBOX/airlock" 2>/dev/null)" = "$OP_UID:${UID_OF[agent]}:2750" ] \
-        && [ "$(stat -c %u:%g:%a "$ROOT$INBOX/box" 2>/dev/null)" = "0:${UID_OF[agent]}:750" ] \
+        && [ "$(stat -c %u:%g:%a "$ROOT$INBOX/box" 2>/dev/null)" = "${UID_OF[agent]}:${UID_OF[agent]}:700" ] \
         && [[ "$(stat -c %u:%g:%a "$ROOT$INBOX/box/pastes" 2>/dev/null)" == "${UID_OF[agent]}:${UID_OF[agent]}":* ]] \
         && [ "$(acl_named "$ROOT$INBOX/pastes" 1)" = "" ] \
         && [ "$(acl_named "$ROOT$INBOX/airlock" 1)" = "$(acl_want 2750 $inbox_acl)" ]; then
@@ -2284,12 +2291,12 @@ if [ "$WEB_ON" = 1 ]; then
             [ "$confirm" = 1 ] || echo "     $p: $(stat -c %U:%G:%a "$ROOT$p" 2>/dev/null || echo missing), not root:$g:$m with its ACL"
         fi
     done < <(queue_dirs)
-    # The users' own directories under box/: a box has some of them read-write and may change
-    # their modes, which the worker or the relay puts back before each use; so only the owner
-    # counts for those here, and the root-owned dirs above them are exact.
-    while read -r p m o g; do
+    # The users' own directories under box/: a box has the mounted ones read-write and may
+    # change their modes, which the worker or the relay puts back before each use; so only the
+    # owner counts for those here, and the dirs above them (which no box has) are exact.
+    while read -r p m o g k; do
         have="$(stat -c %u:%g:%a "$ROOT$p" 2>/dev/null)" || have=""
-        if [ "$o" = 0 ]; then want="0:$g:${m#0}"; else want="$o:$g"; have="${have%:*}"; fi
+        if [ "$k" = mounted ]; then want="$o:$g"; have="${have%:*}"; else want="$o:$g:${m#0}"; fi
         if [ "$have" != "$want" ]; then
             queue_ok=0
             [ "$confirm" = 1 ] || echo "     $p: ${have:-missing}, not $want"

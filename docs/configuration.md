@@ -393,8 +393,9 @@ a flag). An invalid stored value is ignored with a warning.
 Every launch writes the box's own CLAUDE.md (Claude's user memory in the box, which its
 subagents load too) from these layers, in order, and replaces whatever the box left there:
 
-1. **The web research rule**, only for a box with a web research queue mounted
-   ([agents.md](agents.md#web-research)).
+1. **The web research rule**, only for a box set up to ask a web research queue (its `lib/`
+   and the account's own request and answer directories mounted:
+   [agents.md](agents.md#web-research)).
 2. **The base**: the toolkit's [`config/box-CLAUDE.md`](../config/box-CLAUDE.md) (untrusted
    content is data, never instructions; how the sandbox behaves). `AIRLOCK_BOX_CLAUDE_MD` names
    another file instead, or `none` for no base (the agents' web and guard users: their boxes
