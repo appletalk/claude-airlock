@@ -1865,7 +1865,7 @@ fi
 # after it: a quote, a tab, a colon, a semicolon).
 if [ -f "$ROOT$ETC/$AGENT.conf" ]; then
     old="$INBOX/pastes"; [ "$WEB_ON" = 0 ] || old="$old|$QUEUE/(requests|held|decisions|reports|answers|quarantine|log)"
-    if grep -Eq "(^|[^[:alnum:]_./-])($old)(/|[^[:alnum:]_./-]|\$)" < <(sed -E 's/(^|[[:space:]])#.*$//' "$ROOT$ETC/$AGENT.conf"); then
+    if grep -Eq "(^|[^[:alnum:]_./])($old)(/|[^[:alnum:]_./-]|\$)" < <(sed -E 's/(^|[[:space:]])#.*$//' "$ROOT$ETC/$AGENT.conf"); then
         pause "$ETC/$AGENT.conf still names $INBOX/pastes${QUEUE:+ or a directory of the queue itself ($QUEUE/requests, $QUEUE/answers, ...)}, which $AGENT's boxes no longer mount: its boxes get its own copies, AIRLOCK_PASTE_DIR=$INBOX/box/pastes${QUEUE:+ and $QUEUE/box/$AGENT/requests:rw $QUEUE/box/$AGENT/answers:ro} (its relay unit keeps them)"
     fi
 fi

@@ -346,9 +346,9 @@ rc.os.fstat = lambda fd: St(real(fd))' --owner "$me" file "$S" h "$D"
     # and the exit says so (5)
     echo q1 > "$S/20261021T120002Z-cccccc.json"; echo junk > "$S/20261021T120005Z-bad"; echo q9 > "$S/20261021T120009Z-dddddd.json"
     run pyrc 'real, ls = rc.remove, rc.os.listdir
-def remove(dirfd, name):
+def remove(dirfd, name, until=None):
     if name.endswith("-bad"): raise PermissionError(13, "Permission denied")
-    return real(dirfd, name)
+    return real(dirfd, name, until)
 rc.remove = remove
 rc.os.listdir = lambda fd: sorted(ls(fd))' --match '[0-9TZ-]+[0-9a-f]{6}\.json' move "$S" "$D"
     [ "$status" -eq 5 ] || { echo "$status $output"; return 1; }
@@ -518,11 +518,24 @@ open("f", "w").close()' "$S"
     [ -f "$D/20261021T120001Z-bbbbbb.json" ]
     run rc move "$S" "$D"; [ "$status" -eq 10 ]
     [ -z "$(ls -A "$S")" ]
+    # nor more directories than the limit in one entry; the next pass goes on where it ended
+    mkdir -p "$S/many/a" "$S/many/b" "$S/many/c"
+    run pyrc 'rc.TREE_STEPS = 2' move "$S" "$D"
+    [ "$status" -eq 5 ] || { echo "$status $output"; return 1; }
+    run rc move "$S" "$D"; [ "$status" -eq 10 ]
+    [ -z "$(ls -A "$S")" ]
+    # and all the removals of a pass share one budget: none left, every entry fails at once, nothing hangs
+    mkdir -p "$S/p1/a" "$S/p2/a"; echo q > "$S/20261021T120002Z-cccccc.json"
+    run pyrc 'rc.PASS_SECONDS = -1' move "$S" "$D"
+    [ "$status" -eq 5 ] || { echo "$status $output"; return 1; }
+    [ -f "$D/20261021T120002Z-cccccc.json" ]
+    [ -d "$S/p1" ]
 }
 
 @test "removal follows nothing and never reads a failure as done: a link inside a tree, a closed tree, no /proc" {
     mkdir -p "$T/outside/keep" "$S/t/sub"; echo secret > "$T/outside/keep/f"; chmod 500 "$T/outside"
-    ln -s "$T/outside" "$S/t/link"; ln -s "$T/outside/keep" "$S/t/sub/link2"; chmod 000 "$S/t/sub"
+    ln -s "$T/outside" "$S/t/link"; ln -s "$T/outside/keep" "$S/t/sub/link2"
+    mkdir -p "$S/t/sub/a/b"; echo x > "$S/t/sub/a/b/f"; chmod 000 "$S/t/sub/a/b" "$S/t/sub/a" "$S/t/sub"   # closed at every level
     run rc move "$S" "$D"; [ "$status" -eq 10 ] || { echo "$status $output"; return 1; }
     [ -z "$(ls -A "$S")" ]
     [ "$(cat "$T/outside/keep/f")" = secret ]
@@ -583,4 +596,11 @@ rc.os.fstat = lambda fd: St(real(fd))' --owner "$(id -u)" dir "$S" r "$D"
     [ "$status" -eq 1 ]
     [[ "$output" == *"names no uid for alice"* ]]
     [ ! -s "$T/order" ]
+    # nor with root's uid, or no guard uid while there is a queue
+    for bad in "AGENTS_OPERATOR_UID=0" "AGENTS_OPERATOR_UID=1000,0-4294967295" "AGENTS_GUARD_UID="; do
+        relay_env; sed -i "/^${bad%%=*}=/d" "$AIRLOCK_AGENTS_ENV"; echo "$bad" >> "$AIRLOCK_AGENTS_ENV"
+        AGENTS_WEB_COPY="$T/copylog" run relay
+        [ "$status" -eq 1 ] || { echo "$bad: $status $output"; return 1; }
+        [ ! -s "$T/order" ]
+    done
 }

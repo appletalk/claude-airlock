@@ -175,7 +175,7 @@ EOF
                "$(printf 'AIRLOCK_EXTRA_MOUNTS="$AIRLOCK_EXTRA_MOUNTS\n\t/srv/agent-web/answers:ro"')" \
                "$(printf 'AIRLOCK_EXTRA_MOUNTS="$AIRLOCK_EXTRA_MOUNTS\t/srv/agent-web/requests:rw"')" \
                'AIRLOCK_PASTE_DIR=/srv/agent-inbox/pastes; true' 'AIRLOCK_PASTE_DIR=$(echo /srv/agent-inbox/pastes)' \
-               'AIRLOCK_PASTE_DIR=/srv/agent-inbox/pastes # the old one'; do
+               'AIRLOCK_PASTE_DIR=/srv/agent-inbox/pastes # the old one' 'AIRLOCK_PASTE_DIR=${X:-/srv/agent-inbox/pastes}'; do
         printf '%s\n' "$new" "$old" > "$E/agent.conf"
         run "$P" --confirm
         [ "$status" -eq 1 ] && [[ "$output" == *"paused, nothing changed"*"which agent's boxes no longer mount"*"AIRLOCK_PASTE_DIR=/srv/agent-inbox/box/pastes"* ]] || { echo "$old: $output"; return 1; }

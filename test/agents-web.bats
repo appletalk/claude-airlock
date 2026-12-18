@@ -708,3 +708,18 @@ PY
     guard >/dev/null 2>&1
     [ "$(gstate "$ID")" = quarantined-tries-1 ] || { gstate "$ID"; return 1; }
 }
+
+@test "without the users' uids in the site env (or with root's), no worker touches an id" {
+    ask
+    for bad in "AGENTS_AGENT_UID=" "AGENTS_WEB_UID=abc" "AGENTS_OPERATOR_UID=0"; do
+        site_env "$(id -u)" "$(id -u)" "$(id -u)" "$(id -u)"
+        sed -i "/^${bad%%=*}=/d" "$AIRLOCK_AGENTS_ENV"; echo "$bad" >> "$AIRLOCK_AGENTS_ENV"
+        run web
+        [ "$status" -eq 1 ] || { echo "$bad: $status $output"; return 1; }
+        [[ "$output" == *"names no uid"* ]]
+        run guard
+        [ "$status" -eq 1 ] || { echo "$bad (guard): $status $output"; return 1; }
+    done
+    [ ! -s "$CALLS" ]
+    [ ! -e "$T/web/.local/state/agent-web-worker/$ID" ]
+}

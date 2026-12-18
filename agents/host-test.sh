@@ -239,10 +239,13 @@ n="$(journalctl USER_UNIT="$A-relay.service" --since -10min -o cat 2>/dev/null |
 [ "$(cat /proc/sys/fs/protected_hardlinks 2>/dev/null)" = 1 ] && pass "fs.protected_hardlinks is 1 (nobody links a file they couldn't read and write into a dir a copy reads)" \
     || fail "fs.protected_hardlinks is not 1: an account can hard-link another's file into a shared dir, and the copies' link count check can be raced"
 # Every directory $A's config hands its boxes is $A's own, or root's and readable by all (lib/).
-# (The config is root's and a shell file: read as the launcher reads it, in a shell of its own.)
+# (The config is a shell file: read as the launcher reads it, in a shell of its own, and only if
+# it is root's and nobody else may write it.)
 conf=/etc/claude-airlock/agents/$A.conf
+if [ "$(stat -c %u "$conf" 2>/dev/null)" = 0 ] && [ -z "$(find "$conf" -maxdepth 0 -perm /022 2>/dev/null)" ]; then pass "$conf is root's, writable by root alone"
+else fail "$conf is not root's, or others may write it: not read"; conf=/dev/null; fi
 # shellcheck disable=SC2016,SC1090  # expanded in that shell
-for d in $(bash -c 'set +u; AIRLOCK_PASTE_DIR="" AIRLOCK_EXTRA_MOUNTS=""; . "$1" >/dev/null 2>&1; printf "%s\n" "${AIRLOCK_PASTE_DIR:+$AIRLOCK_PASTE_DIR:ro}" $AIRLOCK_EXTRA_MOUNTS' _ "$conf" 2>/dev/null); do
+for d in $(bash -c 'set +u; set -f; AIRLOCK_PASTE_DIR="" AIRLOCK_EXTRA_MOUNTS=""; . "$1" >/dev/null 2>&1; printf "%s\n" "${AIRLOCK_PASTE_DIR:+$AIRLOCK_PASTE_DIR:ro}" $AIRLOCK_EXTRA_MOUNTS' _ "$conf" 2>/dev/null); do
     case "$d" in /*:ro|/*:rw) d=${d%:*} ;; *) continue ;; esac
     if [ "$(stat -c %U:%G "$d" 2>/dev/null)" = "$A:$(id -gn "$A")" ]; then pass "$conf: $d is $A's own"
     elif [ "$(stat -c %U "$d" 2>/dev/null)" = root ] && [ -n "$(find "$d" -maxdepth 0 -perm -005 2>/dev/null)" ]; then pass "$conf: $d is root's, readable by all"

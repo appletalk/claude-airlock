@@ -1178,7 +1178,7 @@ _airlock_host_dir_check() {   # $1 = path, $2 = paste | extra
       # (Never in your home: that tree is where boxes get their workspaces and shares, and a
       # box that had the directory above could swap what is in it.)
       if [ "$d" != "$(dirname "$c")" ] || [ "$u" != "$(id -u)" ] || [[ ! "$m" =~ ^[0-7]{3,4}$ ]] || (( 8#$m & 8#077 )) \
-         || [ "$d" = "$home" ] || [[ "$d" == "$home"/* ]]; then
+         || [ "$home" = / ] || [ "$d" = "$home" ] || [[ "$d" == "$home"/* ]]; then
         echo "'$d' (above '$c') must be root's, or, right above it and outside your home, yours and closed to everyone else (0700), so the directory's owner cannot swap it" >&2; return 1
       fi
     fi

@@ -2273,3 +2273,8 @@ S
     [ "$n" -ge 3 ]
     [ "$(grep 'octl list-units' "$REPO/agents/operator" | grep -c -- ' --full ')" = "$n" ] || { grep 'octl list-units' "$REPO/agents/operator"; return 1; }
 }
+
+@test "the site env names the operator's uid: the workers and the relay take only its files where it writes" {
+    grep -qxE 'AGENTS_OPERATOR_UID=[1-9][0-9]*' "$RENDER/etc/claude-airlock/agents/agents.env" || { grep OPERATOR "$RENDER/etc/claude-airlock/agents/agents.env"; return 1; }
+    grep -qx 'AGENTS_AGENT_UID=1100' "$RENDER/etc/claude-airlock/agents/agents.env"
+}

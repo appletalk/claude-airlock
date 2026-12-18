@@ -23,9 +23,10 @@
 # isn't there, 4 the destination name is taken (never replaced without --replace), 2 the source
 # was refused for what it is (not a plain file, not its writer's, over the cap, a directory
 # holding something else), 5 it could not be done for any other reason (the destination, the
-# arguments, an I/O error; for mirror and move: after the rest was done). What the source's
-# writer can cause in file and dir is 2 or 3, never 5. Messages carry counts, never the names of
-# files that were refused (a name is text its writer chose).
+# arguments, an I/O error; for mirror and move: after the rest was done). What the writer of
+# files in SRC_DIR can cause in file and dir is 2 or 3, never 5, as long as SRC_DIR itself is
+# not that writer's to close or replace. Messages carry counts, never the names of files that
+# were refused (a name is text its writer chose).
 #
 # The rules, the same for every copy:
 #   - the source and destination directories are opened once (no link as the last step) and
@@ -62,6 +63,7 @@ STALE_TMP = 3600         # a temporary name older than this is a crashed write
 DOT_MAX = 16             # writes in progress a move's source may hold
 TREE_STEPS = 200000      # directories emptied while removing one entry, and
 TREE_SECONDS = 20        # the time it may take (a tree someone keeps growing ends there)
+PASS_SECONDS = 120       # the time all the removals of one move may take together
 CHUNK = 1 << 20
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC
 
@@ -236,12 +238,13 @@ def open_tree(dirfd, name):
         os.close(p)
 
 
-def remove(dirfd, name):
+def remove(dirfd, name, until=None):
     """name in dirfd, whatever it is: a file, a link (never followed), a directory with all in
-    it, however deep and whatever its modes. Linear in what the tree holds, and three
+    it, however deep and whatever its modes. Linear in what the tree holds, and four
     descriptors at most: a directory found inside is first moved up into the top one, under a
-    name of ours, and emptied from there, so no depth is ever walked twice. It ends after
-    TREE_STEPS directories or TREE_SECONDS (a tree someone keeps growing), with an error."""
+    name of ours, and emptied from there, so no depth is ever walked twice. It ends with an
+    error after TREE_STEPS directories, or TREE_SECONDS (a tree someone keeps growing), or at
+    until (the caller's own deadline), looked at every thousand entries at the latest."""
     try:
         os.unlink(name, dir_fd=dirfd)
         return
@@ -250,13 +253,22 @@ def remove(dirfd, name):
     except (IsADirectoryError, PermissionError):
         pass
     top = open_tree(dirfd, name)
-    deadline, steps = time.monotonic() + TREE_SECONDS, 0
+    deadline, steps, seen = time.monotonic() + TREE_SECONDS, 0, 0
+    if until is not None:
+        deadline = min(deadline, until)
+
+    def late():
+        nonlocal seen
+        seen += 1
+        return seen % 1000 == 0 and time.monotonic() > deadline
     try:
         while True:
             again = False
             if time.monotonic() > deadline:
                 raise OSError(errno.ETIMEDOUT, "a directory that could not be emptied in time")
             for e in os.listdir(top):
+                if late():
+                    raise OSError(errno.ETIMEDOUT, "a directory that could not be emptied in time")
                 if _unlink(top, e):
                     continue
                 steps += 1
@@ -265,6 +277,8 @@ def remove(dirfd, name):
                 sub = open_tree(top, e)
                 try:
                     for x in os.listdir(sub):
+                        if late():
+                            raise OSError(errno.ETIMEDOUT, "a directory that could not be emptied in time")
                         if _unlink(sub, x):
                             continue
                         os.close(open_tree(sub, x))        # ours to move: readable, writable
@@ -403,6 +417,7 @@ def cmd_move(a):
     src, dst = open_dir(a.src), open_dir(a.dst, dest=True)
     sweep(dst)
     moved = dropped = failed = dots = 0
+    until = time.monotonic() + PASS_SECONDS     # for the removals of this pass, all together
     for n in os.listdir(src):
         try:
             if n.startswith("."):
@@ -416,7 +431,7 @@ def cmd_move(a):
                 dots += 1
                 if stat.S_ISREG(st.st_mode) and st.st_size <= a.cap and dots <= DOT_MAX and time.time() - st.st_ctime <= STALE_TMP:
                     continue
-                remove(src, n)
+                remove(src, n, until)
                 dropped += 1
                 continue
             try:
@@ -426,7 +441,7 @@ def cmd_move(a):
                 moved += 1
             except (Refused, Missing, Taken):
                 dropped += 1
-            remove(src, n)
+            remove(src, n, until)
         except OSError:           # this one could not be moved or removed: the rest still are
             failed += 1
     if dropped:

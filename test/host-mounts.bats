@@ -564,4 +564,7 @@ mdfile() {  # mdfile <path> <text> [owner] [mode]
     if engine_args | grep -q -- "^$d:"; then echo "$d mounted as the paste dir"; return 1; fi
     [[ "$output" == *"NOT mounting AIRLOCK_PASTE_DIR"* ]] || { echo "$output"; return 1; }
   done
+  # the same shape outside the home is what the exception is for
+  webbox; printf 'AIRLOCK_EXTRA_MOUNTS="%s:rw"\n' "$B/requests" > "$CFG"; : > "$ENGINE_ARGS_FILE"; run _launch "$p"
+  engine_args | grep -qx -- "$B/requests:$B/requests:rw$HB" || { echo "$output"; return 1; }
 }
