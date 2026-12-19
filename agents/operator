@@ -14,7 +14,8 @@
 #   <command> stop|restart [<session>]  stop it (and don't start it at boot) / restart it
 #                                       (a bare <project> only while it has a single session; none:
 #                                       the one session running)
-#   <command> paste                     the clipboard image into the inbox's pastes/
+#   <command> paste                     the clipboard image into the inbox's pastes/; prints the
+#                                       path the agent's boxes read it at (box/pastes/)
 #   <command> update                    give the agent users the claude-airlock you have installed
 #                                       (a bundle through the inbox; they build nothing)
 #   <command> shell                     a shell as the agent, inside its user manager (setup work)
@@ -1860,6 +1861,9 @@ case "$cmd" in
         pub="$(mktemp --suffix=.work "$INBOX/pastes/.paste.XXXXXX")" || die "could not write in $INBOX/pastes"
         { cp -- "$work/png" "$pub" && chmod 0640 "$pub" && mv -fT -- "$pub" "$f"; } || die "could not move the image into $INBOX/pastes"
         pub=""
+        # The path handed on is the one the agent's boxes read: they mount the agent's own copy,
+        # box/pastes (its relay copies the file there within moments), never pastes/ itself.
+        f="$INBOX/box/pastes/${f##*/}"
         # The clipboard writer forks an owner that keeps stdout open: never hang a caller's $(...).
         if case "$CLIP_BACKEND" in
                wayland) printf '%s' "$f" | wl-copy >/dev/null 2>&1 ;;

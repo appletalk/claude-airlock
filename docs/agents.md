@@ -83,7 +83,7 @@ claude-agent attach myproject
 | `claude-agent new <project>` | start a session in the agent's `~/development/<project>`, which must exist (kept across reboots) |
 | `claude-agent attach <project>` | join it; Ctrl-b d to leave it running (no name: the one running) |
 | `claude-agent stop` / `restart <project>` | stop or restart it (no name: the one running) |
-| `claude-agent paste` | hand the agent the image on your clipboard |
+| `claude-agent paste` | hand the agent the image on your clipboard; prints (and copies) the path its boxes read it at, to give the agent |
 | `claude-agent update` | give the agents your current claude-airlock (all users at once; each one's output prints when it is done) |
 | `claude-agent web ...` | web research (below) |
 | `claude-agent halt` / `resume` | emergency stop of everything (below) / back to normal |

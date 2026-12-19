@@ -770,15 +770,19 @@ op_clean() {
   [ -z "$(ls -A "$BATS_TEST_TMPDIR/optmp")" ] || { ls -la "$BATS_TEST_TMPDIR/optmp"; return 1; }
 }
 
-@test "operator paste: a PNG lands in the inbox, 0640, and its path goes on the clipboard" {
+@test "operator paste: a PNG lands in the inbox, 0640, and the path the boxes read it at goes on the clipboard" {
   export CLIPTEST=png; stub_clipboard
   run _op_paste
   [ "$status" -eq 0 ]
-  f="${output% (path on the clipboard)}"
-  [[ "$f" == "$OPIN/pastes/"[0-9]*-[0-9]*.png ]]
+  # the path printed and copied is the one the agent's boxes read (their own copy, box/pastes);
+  # the file itself lands in pastes/, under the same name
+  b="${output% (path on the clipboard)}"
+  [[ "$b" == "$OPIN/box/pastes/"[0-9]*-[0-9]*.png ]]
+  [ "$(cat "$BATS_TEST_TMPDIR/clip.out")" = "$b" ]
+  f="$OPIN/pastes/${b##*/}"
   cmp -s "$f" <(base64 -d <<<"$PNG_B64")
   [ "$(stat -c %a "$f")" = 640 ]
-  [ "$(cat "$BATS_TEST_TMPDIR/clip.out")" = "$f" ]
+  [ ! -e "$OPIN/box" ]
   op_clean
 }
 
@@ -786,7 +790,7 @@ op_clean() {
   export CLIPTEST=bmp; stub_clipboard; stub_magick
   run _op_paste
   [ "$status" -eq 0 ]
-  f="${output% (path on the clipboard)}"
+  f="${output% (path on the clipboard)}"; f="$OPIN/pastes/${f##*/}"
   [ "$(head -c 8 "$f" | od -An -tx1 | tr -d ' \n')" = "89504e470d0a1a0a" ]
   grep -qE '^bmp:' "$BATS_TEST_TMPDIR/magick.calls"
   # the converter wrote in the private work directory, never in pastes/ (O22)
@@ -798,7 +802,8 @@ op_clean() {
   export CLIPTEST=both; stub_clipboard; stub_magick
   run _op_paste
   [ "$status" -eq 0 ]
-  cmp -s "${output% (path on the clipboard)}" <(base64 -d <<<"$PNG_B64")
+  f="${output% (path on the clipboard)}"
+  cmp -s "$OPIN/pastes/${f##*/}" <(base64 -d <<<"$PNG_B64")
   [ ! -e "$BATS_TEST_TMPDIR/magick.calls" ]
 }
 
