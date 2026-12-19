@@ -21,7 +21,7 @@
 <text x="225" y="440" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#475569" text-anchor="middle">only its own Claude login</text>
 <rect x="90" y="454" width="270" height="40" rx="12" fill="#ffffff" stroke="#0d9488" stroke-width="1.5" stroke-dasharray="5 4"/>
 <text x="225" y="471" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#134e4a" text-anchor="middle">optional: run it under gVisor</text>
-<text x="225" y="486" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#475569" text-anchor="middle">a user-space kernel between box and host</text>
+<text x="225" y="486" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="11.5" fill="#475569" text-anchor="middle">a user-space kernel between box and host</text>
 <circle cx="430" cy="305" r="15" fill="#ffffff" stroke="#334155" stroke-width="2.5"/>
 <circle cx="430" cy="305" r="5" fill="#334155"/>
 <text x="430" y="345" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#0f172a" text-anchor="middle">Unix socket</text>
@@ -59,7 +59,7 @@
 <path d="M1178.0,246.0 L1168.0,250.6 L1168.0,241.4 z" fill="#2563eb"/>
 <path d="M910.0,314.0 L1169.0,314.0" fill="none" stroke="#059669" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
 <path d="M1178.0,314.0 L1168.0,318.6 L1168.0,309.4 z" fill="#059669"/>
-<text x="1012" y="238" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#2563eb" text-anchor="middle">TLS end to end</text>
+<text x="1012" y="238" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#2563eb" text-anchor="middle">tunnelled</text>
 <text x="1012" y="306" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12" fill="#059669" text-anchor="middle">token added here</text>
 <text x="1270" y="372" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#475569" text-anchor="middle">The public internet is</text>
 <text x="1270" y="390" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#475569" text-anchor="middle">not on any list unless</text>

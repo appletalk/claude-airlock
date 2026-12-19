@@ -100,5 +100,7 @@ up, asking before each step:
 - The pinned upstream tools (kubectl, terraform and the rest in `image/dev/Dockerfile`)
   move only when their pins are bumped.
 - gVisor's runsc, where it is installed, is not updated by `make install` (an update replaces
-  the runtime under running boxes). The install reports a waiting update: stop the boxes, then
-  `sudo update-runsc` ([docs/gvisor.md](docs/gvisor.md#install-and-update)).
+  the runtime under running boxes). With the agents toolkit installed, the install reports a
+  waiting update; without it nothing does: run `sudo bin/update-runsc --check` yourself (exit
+  10: one is waiting). To update, stop the boxes, then `sudo bin/update-runsc` (`sudo
+  update-runsc` with the toolkit): [docs/gvisor.md](docs/gvisor.md#install-and-update).

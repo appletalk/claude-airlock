@@ -12,8 +12,8 @@ if it has. Each says what its next step does and asks
 step that is already current says so. Here the steps are: the launcher and images (level 1),
 the agents toolkit and its apply (level 3, where agents are set up, or if you choose to set
 them up), the audit store's binaries (with `audit on`), the agents' own update and reload, and
-`airlock-audit check`. gVisor's runsc is the exception: an install only reports a waiting
-update, and `sudo update-runsc` applies it once the boxes are stopped
+`airlock-audit check`. gVisor's runsc is the exception: with agents set up, an install only
+reports a waiting update, and `sudo update-runsc` applies it once the boxes are stopped
 ([gvisor.md](gvisor.md#install-and-update)). The per-level targets below still work alone.
 
 | Level | You get | Install |
@@ -87,10 +87,11 @@ Then add a listener for yourself in `/etc/airlock-envoy/site.conf`, run
 
 ## Optional, with level 2: boxes under gVisor
 
-gVisor puts a user-space kernel between a box and the host's kernel, so a kernel bug the box can
-reach stops being a host escape. It needs rootless Podman and the proxy posture of level 2, and
-costs some speed. Install runsc root-owned, then turn it on in the host config
-(`~/.config/claude-airlock/config`):
+gVisor puts a user-space kernel between a box and the host's kernel, so a kernel bug behind a
+syscall the box makes no longer reaches the host's kernel directly: an escape has to get through
+gVisor first. It needs rootless Podman and the proxy posture of level 2, and
+costs some speed. Install runsc root-owned (like `make install`, from a clone no box mounts),
+then turn it on in the host config (`~/.config/claude-airlock/config`):
 
 ```
 sudo bin/update-runsc
@@ -98,8 +99,13 @@ echo AIRLOCK_RUNTIME=runsc >> ~/.config/claude-airlock/config
 airlock doctor
 ```
 
-The doctor starts a throwaway box under gVisor and checks it really is one. A box whose
-requirements aren't met is refused, never started on the engine's own runtime instead. What it
+The doctor starts a throwaway box under gVisor and checks it really is one. The setting applies
+to every box of this account, and a box whose requirements aren't met is refused, never started
+on the engine's own runtime instead: a project still on a firewall posture (`minimal`, `dev`) no
+longer launches. Make the proxy the default too (`AIRLOCK_EGRESS_MODE=proxy` and
+`AIRLOCK_EGRESS_PROXY=<socket>` in the same file), or move each project with `airlock egress
+proxy`. Nothing updates runsc for you at this level: run `sudo bin/update-runsc --check` now and
+then (exit 10: an update is waiting). What it
 requires, what changes for a box (no per-box memory or process limit; another account's files
 reach it only as copies) and updating runsc: [gvisor.md](gvisor.md).
 

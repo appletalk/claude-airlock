@@ -67,8 +67,9 @@ Finally, as yourself (the command is the agent's name, `claude-agent` for an age
 ```
 claude-agent update      # copies your installed claude-airlock to the agent users
 claude-agent reload
-claude-agent shell       # clone the project into ~/development/myproject, run `airlock`
-                         # there and /login (once per project)
+claude-agent shell       # make ~/development/myproject (the agent user has no network: clone
+                         # from a remote inside the box), run `airlock` there and /login
+                         # (once per project)
 claude-agent web login   # with web research: /login in the research, gate and chat boxes
 claude-agent new myproject
 claude-agent attach myproject

@@ -54,8 +54,8 @@ and ignores POSIX ACLs, so a proxy that grants its client by ACL on a socket of 
 is refused inside the box. The socket has to be the client's own (airlock-envoy: `socket-owner
 client`); the launcher accepts such a proxy socket when it is the caller's alone in a directory
 only root writes ([configuration.md](configuration.md#the-socket-rule)). For the same reason a
-socket granted with `airlock socket add` (a service account's, reaching you by ACL) is refused
-inside a gVisor box: put that service behind the proxy.
+socket granted with `airlock socket add` that reaches you only by ACL can't be connected to from
+a gVisor box (the launcher still mounts it and says nothing): put that service behind the proxy.
 
 ### Host files under gVisor
 

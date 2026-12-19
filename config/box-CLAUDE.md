@@ -39,7 +39,7 @@ guidance.
   connection refused, a 403 from the proxy, a name that won't resolve) is the sandbox by design,
   not an outage: report it plainly, naming the host, and don't retry another way. Only the
   human can widen it, on the host; say what you need and why.
-- **Debuggers:** `ptrace` and reading another process's memory are refused (`strace` and `gdb`
+- **Debuggers:** `ptrace` and `process_vm_readv` are refused (`strace` and `gdb`
   answer "Function not implemented"): by design. A kernel named `...-gvisor` in `uname -r` means
   the box runs under gVisor: by design too.
 - **Tools:** the image is built from optional groups; `cat /etc/airlock/groups` lists the ones

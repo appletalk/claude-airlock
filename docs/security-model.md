@@ -459,7 +459,8 @@ kernel.unprivileged_bpf_disabled = 1
 net.core.bpf_jit_harden = 2
 kernel.kptr_restrict = 2
 kernel.dmesg_restrict = 1
-kernel.yama.ptrace_scope = 2     # 1 where boxes run under gVisor, see below
+# 1 where boxes run under gVisor, see below
+kernel.yama.ptrace_scope = 2
 # optional, see below
 kernel.io_uring_disabled = 2
 ```

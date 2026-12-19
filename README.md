@@ -22,8 +22,8 @@ root. The in-box firewall alone (setup step 2) is the quick start.
 
 **Optional: boxes under [gVisor](docs/gvisor.md), for a second kernel boundary.** A container
 shares the host's kernel. With `AIRLOCK_RUNTIME=runsc` in the host config, a box runs on gVisor's
-user-space kernel instead, so a kernel bug the box can reach stops being a host escape. It needs
-rootless Podman and the proxy setup above (the in-box firewall can't come up under gVisor), and
+user-space kernel instead, so a kernel bug behind a syscall the box makes no longer reaches the
+host's kernel directly: an escape has to get through gVisor first. It needs rootless Podman and the proxy setup above (the in-box firewall can't come up under gVisor), and
 it costs some speed.
 
 ![Four Unix users, each running Claude in its own airlock box: claude, the agent; claude-web, which researches the web for it; claude-guard, which checks each answer; claude-audit, the optional auditor, which reads the audit store when you ask. Web research (claude-web and claude-guard) is optional too. airlock-envoy gives each its own listeners.](docs/agent-users.svg)
