@@ -39,6 +39,10 @@ Anything that lets a box exceed its intended authority. For example:
   over any protocol or address family (an IPv6 leak, a firewall-init bypass, an ipset gap).
 - **Sandbox escape or privilege gain:** the agent user (`dev`) obtaining capabilities,
   writing the firewall rules, or reaching the host, other projects or the engine socket.
+- **The runtime:** with `AIRLOCK_RUNTIME=runsc` ([docs/gvisor.md](docs/gvisor.md)), a box
+  starting on the engine's own runtime instead of gVisor, a runsc that passes the launcher's
+  check while someone other than root can replace it, or `update-runsc` installing a release
+  that did not verify.
 - **Grant tampering:** a box approving its own egress, share or secret grant, or reading a
   host-side store it should not (the state dir, another project's data).
 - **Credential exposure:** the OAuth token or an injected secret leaking somewhere it
@@ -95,3 +99,6 @@ up, asking before each step:
   refreshed.
 - The pinned upstream tools (kubectl, terraform and the rest in `image/dev/Dockerfile`)
   move only when their pins are bumped.
+- gVisor's runsc, where it is installed, is not updated by `make install` (an update replaces
+  the runtime under running boxes). The install reports a waiting update: stop the boxes, then
+  `sudo update-runsc` ([docs/gvisor.md](docs/gvisor.md#install-and-update)).

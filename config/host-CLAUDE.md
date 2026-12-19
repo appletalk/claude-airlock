@@ -20,7 +20,7 @@ nothing has to be computed. But Claude only *uses* it if you tell it to. Hence t
   the identical path, so both sides name the same file the same way. A file you drop in
   bare `/tmp` is **invisible to the box** (the box's `/tmp` is container-local and is
   destroyed when its session ends).
-- It is **per-project** — no other project's session can see it — and lives on tmpfs: it
+- It is **per-project** — no other project's session can see it — and lives under `/tmp`: it
   survives sessions but is cleared on reboot. Treat it as an **inter-session cache, not
   durable storage**.
 - Bare `/tmp` is still fine for genuine **within-run scratch** that is regenerated on

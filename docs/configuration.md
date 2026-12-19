@@ -11,7 +11,8 @@ There are two config files, and a set of host-only grants made with `airlock` co
 ## Host config: `~/.config/claude-airlock/config`
 
 Your machine's defaults. `make install-airlock` writes one; `config/config.example`
-documents each key. `AIRLOCK_CONFIG` names a different file (for example one root owns;
+documents most keys; the table below has them all.
+`AIRLOCK_CONFIG` names a different file (for example one root owns;
 see [dedicated-user.md](dedicated-user.md)).
 
 | Key | Default | Effect |
@@ -321,7 +322,9 @@ do not survive the user namespace. So a socket restricted to a group you are in 
 refused inside the box. Grant your uid instead, for example with `setfacl -m u:$USER:rw
 SOCKET`. Do that in the service's unit (an `ExecStartPost=` on a systemd `.socket` unit),
 not by hand: the ACL is lost whenever the socket is recreated. (Under Docker the box
-connects as uid 1000.)
+connects as uid 1000.) A box under gVisor ignores ACLs, so a socket granted this way is refused
+inside it: reach that service through the proxy instead
+([gvisor.md](gvisor.md#running-boxes-under-gvisor)).
 
 ### The socket rule
 

@@ -33,7 +33,8 @@
 # AIRLOCK_DNS=
 
 # Image to run.
-#   dev  = base + Python / Node 24 / build toolchain (default, for real work)
+#   dev  = base + the core tools (git, make, editors, ripgrep, shellcheck, bats) + the optional
+#          groups this host selects in /etc/claude-airlock/groups (docs/images.md). Default.
 #   base = lean (Claude + egress firewall + python3; no git or gh)
 AIRLOCK_IMAGE=claude-airlock:dev
 
@@ -187,7 +188,7 @@ AIRLOCK_ARTIFACT_DIRS=".venv node_modules"
 # `airlock --model sonnet`.
 AIRLOCK_MODEL=opus
 
-# Default egress posture for NEW projects: minimal | dev | proxy.
+# Default egress posture for NEW projects: minimal | dev | proxy | a list of groups.
 #   minimal (default) = Anthropic core only (+ any host-approved `egress =` domains
 #                       a project declares). Least privilege — nothing else reachable.
 #   dev               = also open the npm / PyPI / GitHub convenience groups.
@@ -203,7 +204,9 @@ AIRLOCK_MODEL=opus
 # AIRLOCK_EGRESS_MODE=minimal
 
 # The proxy socket for the proxy posture: the default for AIRLOCK_EGRESS_MODE=proxy and for
-# `airlock egress proxy` with no argument. It must pass the `airlock socket` rule.
+# `airlock egress proxy` with no argument. It must pass the `airlock socket` rule, or be
+# yours alone (0600, no ACL) in a directory only root writes (a proxy that hands its client the
+# socket: the form a box under gVisor needs).
 # AIRLOCK_EGRESS_PROXY=/run/airlock-envoy/<you>/<listener>.sock
 
 # ssh ports besides the default that git remotes name (ssh://git@host:PORT/...). In the proxy

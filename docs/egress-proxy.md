@@ -26,10 +26,13 @@ AIRLOCK_EGRESS_PROXY=/run/airlock-envoy/alice/main.sock
 A project that sets another posture is named at each launch, so a box running outside the
 proxy is never silent.
 
-The socket must pass the same [socket rule](configuration.md#the-socket-rule) as `airlock
-socket add`, with one addition: the proxy's socket may be owned by you when it sits in a
-directory only root writes (a proxy that hands its client the socket). The box connects as you (under Docker, as uid 1000), so grant that uid on the
-socket.
+The socket must pass the [socket rule](configuration.md#the-socket-rule). Either the proxy's
+service account owns it and grants your uid on it (an ACL; the box connects as you, under
+Docker as uid 1000), or the proxy hands you the socket itself: yours alone (0600, no ACL) in a
+directory only root writes. Boxes under gVisor need the second form, since gVisor ignores ACLs.
+
+This posture is also what lets boxes run under gVisor (`AIRLOCK_RUNTIME=runsc`, opt-in), a
+user-space kernel between the box and the host's: [gvisor.md](gvisor.md).
 
 [airlock-envoy](https://github.com/appletalk/airlock-envoy) is one such proxy: Envoy behind
 a systemd socket unit, an allowlist per listener, and an audit log of every connection.

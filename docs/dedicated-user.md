@@ -64,7 +64,8 @@ Each entry must be:
 - owned by root or by the account itself;
 - not world-writable (group-writable is fine: a queue several accounts share);
 - below directories that are all root's and writable by root alone (the one right above may be
-  the account's own instead, if it is closed to everyone else: mode 0700);
+  the account's own instead, if it is outside the account's home and closed to everyone else:
+  mode 0700);
 - free of hard-linked files and mount points.
 
 `:rw` needs a directory root owns, or one the account owns that sits inside a directory the
@@ -103,6 +104,10 @@ example:
 
 A file that fails the check stops the launch: a box without the restrictions is not the box
 you configured.
+
+`AIRLOCK_SETTINGS` is its counterpart for ordinary settings: one root-owned settings file for
+every box of the account, used instead of the account's own `settings.json`
+([configuration.md](configuration.md#mcp-servers-and-settings-from-the-host-only)).
 
 ## Launch from a project folder
 

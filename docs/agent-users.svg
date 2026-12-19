@@ -71,7 +71,7 @@
 <text x="1400" y="182" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#475569" text-anchor="middle">reads the audit store for you</text>
 <rect x="1260" y="200" width="280" height="70" rx="14" fill="#ede9fe" stroke="#7c3aed" stroke-width="2"/>
 <text x="1400.0" y="231.5" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700" fill="#4c1d95" text-anchor="middle">auditor box</text>
-<text x="1400.0" y="251.5" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#475569" text-anchor="middle">curl to the store, read-only</text>
+<text x="1400.0" y="251.5" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#475569" text-anchor="middle">audit-query to the store, read-only</text>
 <text x="1400" y="304" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" font-weight="700" fill="#4c1d95" text-anchor="middle">a fresh box per run</text>
 <text x="1400" y="324" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#475569" text-anchor="middle">report lists its queries from Envoy</text>
 <rect x="1260" y="428" width="280" height="66" rx="14" fill="#ede9fe" stroke="#7c3aed" stroke-width="2"/>

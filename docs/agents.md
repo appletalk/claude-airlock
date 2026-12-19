@@ -29,6 +29,8 @@ Each agent user has:
   them): Claude's web search runs on the vendor's servers, past any listener, and WebFetch first
   sends the hostname to the vendor for a safety check. Only the web research user keeps them;
 - no cron or at jobs, which would run outside its sandbox;
+- optionally, its boxes under gVisor, a user-space kernel between box and host
+  ([below](#gvisor-runsc));
 - root-owned config that Claude in its box can't change.
 
 You can open a shell as the agent users, and nothing more.
@@ -59,12 +61,15 @@ claude-anthropic  @anthropic
 client claude-anthropic claude
 ```
 
-Finally, as yourself (the command is `claude-agent` unless you picked another name):
+Finally, as yourself (the command is the agent's name, `claude-agent` for an agent named
+`claude`, unless `agents.conf` names another):
 
 ```
 claude-agent update      # copies your installed claude-airlock to the agent users
 claude-agent reload
-claude-agent shell       # once: run `airlock` in a project folder and /login
+claude-agent shell       # clone the project into ~/development/myproject, run `airlock`
+                         # there and /login (once per project)
+claude-agent web login   # with web research: /login in the research, gate and chat boxes
 claude-agent new myproject
 claude-agent attach myproject
 ```
@@ -74,11 +79,11 @@ claude-agent attach myproject
 | Command | What it does |
 |---|---|
 | `claude-agent` | list sessions (and a line when web research waits on you) |
-| `claude-agent new <project>` | start a session (kept across reboots) |
+| `claude-agent new <project>` | start a session in the agent's `~/development/<project>`, which must exist (kept across reboots) |
 | `claude-agent attach <project>` | join it; Ctrl-b d to leave it running (no name: the one running) |
 | `claude-agent stop` / `restart <project>` | stop or restart it (no name: the one running) |
 | `claude-agent paste` | hand the agent the image on your clipboard |
-| `claude-agent update` | give the agents your current claude-airlock |
+| `claude-agent update` | give the agents your current claude-airlock (all users at once; each one's output prints when it is done) |
 | `claude-agent web ...` | web research (below) |
 | `claude-agent halt` / `resume` | emergency stop of everything (below) / back to normal |
 | `claude-agent audit denies` | Envoy's recent refusals, repeats counted, with who and which site file line (with `audit on`, below) |
@@ -94,7 +99,9 @@ source /usr/local/share/airlock-agents/completion.zsh
 
 Source this root-owned copy, never one in a checkout a box can write.
 
-To change limits: edit `agents.conf`, then `sudo airlock-agents-apply` to see the change and
+To change limits: edit `agents.conf`
+(`/usr/local/share/airlock-agents/agents.conf.example` lists every line), then
+`sudo airlock-agents-apply` to see the change and
 `--confirm` to apply it. `--check` reports drift; `sudo /usr/local/lib/airlock-agents/host-test.sh`
 checks the whole setup live, as each user.
 
@@ -124,7 +131,8 @@ once you have checked the agents' ids don't overlap its ID mapping) to `agents.c
 
 If your config repo already manages the firewall, polkit or shell profile, say so in
 `agents.conf`, for example `external nftables`. Apply then never writes that part and checks the
-live result instead (polkit must let you open a shell as each agent user; the firewall must drop
+live result instead (polkit must let you open a shell as each agent user without asking for a password:
+`update` runs the users' installs side by side and can't answer a prompt; the firewall must drop
 each one with a rule of its own, in an `inet` table's output chain, before any rule there that
 accepts, even `ct state established`). `airlock-agents-apply --render ~/agents-render` (as yourself, into a new directory) shows
 what each part must provide, under `external/`. It renders for the machine it runs on: its systemd
@@ -140,8 +148,11 @@ Files the toolkit owns aren't edited locally: changes come with a toolkit update
 never updates on its own, because an update replaces the runtime under running boxes (stop the
 sessions, then `sudo update-runsc`). `runsc off` installs none; `external runsc` says your config
 repo provides it. Either way apply pauses on a runsc anyone but root can write.
-Boxes run under it only where an agent's config sets `AIRLOCK_RUNTIME=runsc` (with `AIRLOCK_RUNSC`):
-[gvisor.md](gvisor.md#running-boxes-under-gvisor).
+Boxes run under it only where an agent's config (`/etc/claude-airlock/agents/<user>.conf`) sets
+`AIRLOCK_RUNTIME=runsc` and `AIRLOCK_RUNSC=/usr/local/bin/runsc` (both there, so neither comes
+from the environment). The agent's proxy socket then has to be its own (airlock-envoy:
+`socket-owner client`; gVisor ignores an ACL grant), and the host's `kernel.yama.ptrace_scope` 0
+or 1: [gvisor.md](gvisor.md#running-boxes-under-gvisor).
 
 ### The clipboard
 
@@ -250,7 +261,7 @@ so a wait never blocks the session. `--wait` is in minutes, 0 to 60; a larger va
 Each question goes through three steps:
 
 1. **Check.** Questions that look like they carry secrets, your internal names (listed in
-   `agents.conf`) or encoded data (long random runs, or 80+ characters of tokens that don't read
+   `agents.conf`), private or ULA addresses, email addresses or encoded data (long random runs, or 80+ characters of tokens that don't read
    as words: base32, hex or digits in chunks of any size, long numbers, more than 20 non-ASCII characters
    beyond common typography, punctuation runs, long lists of CVE or
    GHSA ids; question and why share one budget) wait for you: `claude-agent web approve` or

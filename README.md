@@ -18,7 +18,13 @@ allowlist, every connection is logged, and service credentials (GitHub, git, a c
 added by the proxy, so they never enter the box. It runs as a systemd service you install as
 root. The in-box firewall alone (setup step 2) is the quick start.
 
-![claude-airlock is the room the agent works in: a container with one project folder and no network. airlock-envoy is the one door out: a proxy on the host that tunnels to exact hosts, or checks a plain HTTP request and adds the service token itself, or refuses, and logs each decision. One git push is followed through its five steps.](docs/together.svg)
+![claude-airlock is the room the agent works in: a container with one project folder and no network, optionally under gVisor, a user-space kernel between the box and the host's. airlock-envoy is the one door out: a proxy on the host that tunnels to exact hosts, or checks a plain HTTP request and adds the service token itself, or refuses, and logs each decision. One git push is followed through its five steps.](docs/together.svg)
+
+**Optional: boxes under [gVisor](docs/gvisor.md), for a second kernel boundary.** A container
+shares the host's kernel. With `AIRLOCK_RUNTIME=runsc` in the host config, a box runs on gVisor's
+user-space kernel instead, so a kernel bug the box can reach stops being a host escape. It needs
+rootless Podman and the proxy setup above (the in-box firewall can't come up under gVisor), and
+it costs some speed.
 
 ![Four Unix users, each running Claude in its own airlock box: claude, the agent; claude-web, which researches the web for it; claude-guard, which checks each answer; claude-audit, the optional auditor, which reads the audit store when you ask. Web research (claude-web and claude-guard) is optional too. airlock-envoy gives each its own listeners.](docs/agent-users.svg)
 
@@ -35,8 +41,8 @@ read-only queries.
 Assume the agent may misbehave: a prompt injection, a bad tool call.
 
 - **Contained: escape and exfiltration.** The agent cannot reach the network beyond a small
-  allowlist, cannot touch other projects, and runs as a non-root user with a minimal set of
-  Linux capabilities.
+  allowlist, cannot touch other projects, and runs as a non-root user with no Linux capabilities
+  and no way to gain any.
 - **Not contained: destructive actions it is authorized to take** (`terraform destroy`, a
   bad commit). Keep write credentials out of the box (read-only or CI-scoped), use branch
   protection, and review pushes by hand.
@@ -61,7 +67,7 @@ Details: [docs/security-model.md](docs/security-model.md). To report a weakness:
 ## Setup
 
 ```sh
-git clone git@github.com:appletalk/claude-airlock.git
+git clone https://github.com/appletalk/claude-airlock.git
 cd claude-airlock          # run the commands below from the repo root
 ```
 
@@ -96,10 +102,11 @@ sudo usermod --add-subuids 100000-165535 --add-subgids 100000-165535 $USER
 ```sh
 sudo install -d -m 0755 /etc/claude-airlock
 echo all | sudo tee /etc/claude-airlock/groups   # which optional groups :dev carries (or a subset)
-make install                  # everything for this host, step by step (YES=1: no questions);
-                              # from a clone no airlock box mounts (its root steps install from it)
-make install-airlock          # the launcher and images alone (or: ./bin/install.sh)
+make install-airlock          # the launcher and images (or: ./bin/install.sh)
 ```
+
+Or, in place of the last line, `make install`: everything for this host, step by step (`YES=1`:
+no questions), from a clone no airlock box mounts (its root steps install from it).
 
 This links `airlock` into `~/.local/bin`, writes a default host config, builds the images
 (`claude-airlock:base`, and `:dev` with the [optional groups](docs/images.md#optional-groups) the
@@ -186,7 +193,8 @@ live in each engine's own store, so switching engines later means rebuilding.
 
 ## Updating
 
-Run `make install-airlock` again. It picks up a new Claude Code release at once, and
+Run `make install` again (`make install-airlock` where the launcher and images are all you
+installed). It picks up a new Claude Code release at once, and
 refreshes the Debian packages once a week (`make refresh` forces it now). Run
 `airlock doctor` again after kernel or engine changes. Details, including the vendored Claude Code
 installer and old-image cleanup: [docs/install.md](docs/install.md#updating).
@@ -198,7 +206,7 @@ airlock                         Claude Code in the box for $PWD
 airlock shell                   interactive shell in the box (no session lock)
 airlock exec -- CMD [ARG...]    run one command in the box; its exit status
 airlock -p "PROMPT" ...         Claude Code headless (any claude flags pass through)
-airlock --dangerously-skip-permissions   auto mode, contained
+airlock --dangerously-skip-permissions   no permission prompts, contained
 
 airlock egress                  show this project's egress posture
 airlock egress minimal|dev      Anthropic only  |  + npm, PyPI and GitHub
@@ -258,6 +266,7 @@ More in [docs/configuration.md](docs/configuration.md#secrets-airlock-secret).
 | Installing and updating, signing in (`airlock login`), telemetry, statusline | [docs/install.md](docs/install.md) |
 | Running boxes as a dedicated user, and installing from a bundle | [docs/dedicated-user.md](docs/dedicated-user.md) |
 | Agent users with their own sessions (`sudo make install-agents`) | [docs/agents.md](docs/agents.md) |
+| Boxes under gVisor (`AIRLOCK_RUNTIME=runsc`), installing and updating runsc, the runtime benchmark | [docs/gvisor.md](docs/gvisor.md) |
 | Images, offline config validators, corporate CA certs | [docs/images.md](docs/images.md) |
 | Security model, known limitations, host hardening | [docs/security-model.md](docs/security-model.md) |
 | Reporting a vulnerability | [SECURITY.md](SECURITY.md) |

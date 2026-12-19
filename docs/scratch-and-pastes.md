@@ -159,7 +159,7 @@ same as the writer's directory with `lib/relay-copy` (regular files of the write
 cap, no link followed; what the writer removes goes from the copy too):
 
 ```
-relay-copy --cap 104857600 --mode 600 --owner "$(id -u <writer>)" mirror /srv/drop/pastes /srv/drop/box/pastes
+python3 -I ~/.local/share/claude-airlock/current/lib/relay-copy --cap 104857600 --mode 600 --owner "$(id -u <writer>)" mirror /srv/drop/pastes /srv/drop/box/pastes
 ```
 
 Run it from a systemd user path unit on the writer's directory (`PathChanged=`, with a timer

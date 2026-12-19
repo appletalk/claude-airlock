@@ -53,7 +53,7 @@
 <text x="1052" y="208" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="700" fill="#312e81" text-anchor="middle">airlock-envoy</text>
 <text x="1052" y="226" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="12.5" fill="#475569" text-anchor="middle">a proxy on the host</text>
 <text x="1052" y="268" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#312e81" text-anchor="middle">one allowlist</text>
-<text x="1052" y="287" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" fill="#475569" text-anchor="middle">per box</text>
+<text x="1052" y="287" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" fill="#475569" text-anchor="middle">per socket</text>
 <text x="1052" y="325" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#312e81" text-anchor="middle">adds the tokens</text>
 <text x="1052" y="344" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" fill="#475569" text-anchor="middle">itself</text>
 <text x="1052" y="382" font-family="-apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="700" fill="#312e81" text-anchor="middle">logs every</text>

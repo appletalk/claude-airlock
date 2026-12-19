@@ -19,21 +19,23 @@ AIRLOCK_RUNTIME=runsc
 
 The launcher refuses to start the box (it never falls back to the engine's own runtime) when:
 
+- `AIRLOCK_RUNTIME` is anything but `runsc` or empty;
 - the engine isn't podman, or the project's egress posture isn't `proxy`;
 - `/usr/local/bin/runsc` (`AIRLOCK_RUNSC`) is missing, or not root's alone. It has to be an
   absolute path with no link on the way (whoever owns a link could point it at another binary
   before a launch). The file and everything under `gvisor-bin/` beside it (gVisor's helpers, which
   runsc runs) must be owned by root, writable by root alone, readable whole and not on FUSE;
   runsc's own directory root's and writable by root alone; every directory above it the same, or
-  root's and sticky. `sudo update-runsc` installs it so. With agent users, set `AIRLOCK_RUNSC` in
+  root's and sticky. `sudo bin/update-runsc` installs it so (`sudo update-runsc` once the
+  agents toolkit is installed). With agent users, set `AIRLOCK_RUNSC` in
   their root-owned config along with `AIRLOCK_RUNTIME`, so it can't come from the environment;
-- `kernel.yama.ptrace_scope` is 2 or 3 (below).
+- `kernel.yama.ptrace_scope` is not 0 or 1 (below).
 
 The box runs with these runsc flags:
 
 | Flag | Why |
 |---|---|
-| `ignore-cgroups` | rootless runsc can't set up cgroups through systemd: the box has no process or memory limit of its own (`AIRLOCK_PIDS_LIMIT` and `AIRLOCK_MEMORY` don't apply; an agent user's slice limits do) |
+| `ignore-cgroups` | rootless runsc can't set up cgroups through systemd: the box has no process or memory limit of its own (`AIRLOCK_PIDS_LIMIT` and `AIRLOCK_MEMORY` don't apply, and only the second is named at launch; an agent user's slice limits do) |
 | `network=none` | gVisor's own loopback; rootless runsc can't enter the network namespace podman makes |
 | `host-uds=open` | the proxy's Unix socket, bind-mounted, is reachable from the box |
 | `directfs=false` | gVisor's kernel (the sentry) gets no access to host files: a separate process (the gofer) serves them. With directfs on, the sentry opens host files itself and holds file capabilities for it; off, it runs as a uid of its own with no capabilities |
@@ -43,14 +45,17 @@ The box runs with these runsc flags:
 platform (systrap) attaches to its own stub processes with ptrace; at 2 that is refused, even though
 runsc gives the sandbox CAP_SYS_PTRACE for it (upstream treats the case as supported; as of
 release-20261214.0 it fails). Mode 1 still refuses attaching to any process but one's own
-descendants, and the box's seccomp profile refuses ptrace in crun boxes whatever the setting
+descendants, and the box's seccomp profile refuses ptrace in every box, gVisor ones included,
+whatever the setting
 ([security-model.md](security-model.md)).
 
 **The proxy socket under gVisor.** gVisor reads only owner, group and mode on a bind-mounted socket
 and ignores POSIX ACLs, so a proxy that grants its client by ACL on a socket of its own account
 is refused inside the box. The socket has to be the client's own (airlock-envoy: `socket-owner
 client`); the launcher accepts such a proxy socket when it is the caller's alone in a directory
-only root writes ([configuration.md](configuration.md#the-socket-rule)).
+only root writes ([configuration.md](configuration.md#the-socket-rule)). For the same reason a
+socket granted with `airlock socket add` (a service account's, reaching you by ACL) is refused
+inside a gVisor box: put that service behind the proxy.
 
 ### Host files under gVisor
 
@@ -82,13 +87,15 @@ owns:
   of their own, and their workers and relay copy to and from the shared queue
   ([agents.md](agents.md#web-research)).
 
-`airlock doctor` checks the same requirements and starts a throwaway box under gVisor, which has
+With `AIRLOCK_RUNTIME=runsc` set, `airlock doctor` checks the same requirements and
+starts a throwaway box under gVisor, which has
 to report gVisor's kernel (`uname -r` with `gvisor` in it), have `unshare` refused by the seccomp
 profile (in force inside gVisor) and fail to write a read-only bind it can read.
 
 ## Install and update
 
-`bin/update-runsc` installs runsc from upstream into `/usr/local/bin`, root-owned (the boxes'
+`bin/update-runsc` (in a checkout; `make install-agents` also installs it as
+`/usr/local/sbin/update-runsc`) installs runsc from upstream into `/usr/local/bin`, root-owned (the boxes'
 runtime must not be writable by the users who run them). It tracks the latest release, installs
 only runsc, its containerd shim and gVisor's `gvisor-bin/` helpers (anything else in the
 download is refused or left out), and logs every change to `/var/log/update-runsc.log`.
@@ -98,16 +105,18 @@ sudo bin/update-runsc            # install, update to the latest signed release,
 sudo bin/update-runsc --check    # exit 10 when an update (or a repair) is waiting
 sudo bin/update-runsc --first    # install when there is none, else only --check
 sudo bin/update-runsc --unsigned # the bucket's latest tarball, on its checksum alone
+sudo bin/update-runsc --force    # go ahead while gVisor boxes are running (below)
 ```
 
 **Signed, the default.** The only signature upstream publishes is on its apt repository, so the
-release is taken through that chain, without apt (needs `gpg`, and `dpkg-deb` or `bsdtar`):
+release is taken through that chain, without apt (needs `curl`, `gpg`, `flock` and `setpriv` from util-linux, and `dpkg-deb` or
+`bsdtar`):
 
 1. The suite's `InRelease` must carry exactly one good signature, by the pinned key (its
    fingerprint is in the script; the key is fetched from gvisor.dev once, must be that key and
    no other, and is kept in `/var/lib/claude-airlock/gvisor-archive-key.asc`). A revoked,
    expired or bad signature stops the run. The signed text must be the `release` suite's index,
-   with a date that is not in the future.
+   with a date that is not in the future (a day's skew is allowed).
 2. The signed text names the package index's sha256; the index names the package's (one
    `runsc` entry, no more).
 3. runsc, the shim and the helpers are taken from the package's `/usr/bin`. Nothing else in it
@@ -166,7 +175,8 @@ make bench-runtime                 # in a checkout
 bash ~/.local/share/claude-airlock/current/scripts/bench-runtime.sh    # an installed copy
 ```
 
-It needs a `:dev` built with the `node`, `python` and `postgres` groups
+It needs this user's proxy socket (`AIRLOCK_EGRESS_PROXY`, from the environment or the host
+config) and a `:dev` built with the `node`, `python` and `postgres` groups
 ([images.md](images.md#optional-groups)); without them those workloads read "fail". It
 starts boxes the way the launcher starts a proxy-mode box and times the same work under
 crun and under each gVisor platform this host can run:
@@ -178,6 +188,9 @@ crun and under each gVisor platform this host can run:
 | `runsc-systrap-nodirectfs` | runsc installed (directfs off: slower file metadata, avoids a rootless directfs bug) |
 | `runsc-kvm` | `/dev/kvm` usable by this user (never an agent user: their managers open no device nodes but the pseudo-devices and tun) |
 | `runsc-ptrace` | WSL (systrap is reported to fail there) |
+
+`runsc-systrap-nodirectfs` is what `AIRLOCK_RUNTIME=runsc` runs; the launcher also passes
+`oci-seccomp`, which the benchmark doesn't.
 
 Every runsc box runs with `ignore-cgroups` (runsc can't set up cgroups under rootless podman
 yet, so a box has no per-box memory or process limit of its own; an agent user's slice limits

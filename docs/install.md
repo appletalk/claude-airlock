@@ -38,8 +38,9 @@ the clone's untracked `image/certs/`) are checked and copied into each install; 
 
 ## Updating
 
-Run `make install-airlock` again. Two things move on their own, and the install tracks
-both.
+Run `make install-airlock` again (`make install` where more than the launcher is installed:
+[setup.md](setup.md)). It builds `:dev` from the groups file; two things move on their own, and
+the install tracks both: Claude Code and the Debian packages.
 
 **Optional groups.** `:dev` is built from the groups in `/etc/claude-airlock/groups`. A host
 without that file gets a core-only `:dev` (no Python tooling, Node, Go, validators or

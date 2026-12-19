@@ -12,7 +12,9 @@ if it has. Each says what its next step does and asks
 step that is already current says so. Here the steps are: the launcher and images (level 1),
 the agents toolkit and its apply (level 3, where agents are set up, or if you choose to set
 them up), the audit store's binaries (with `audit on`), the agents' own update and reload, and
-`airlock-audit check`. The per-level targets below still work alone.
+`airlock-audit check`. gVisor's runsc is the exception: an install only reports a waiting
+update, and `sudo update-runsc` applies it once the boxes are stopped
+([gvisor.md](gvisor.md#install-and-update)). The per-level targets below still work alone.
 
 | Level | You get | Install |
 |---|---|---|
@@ -73,17 +75,36 @@ again to update. Details are in the README.
 
 ## 2. airlock-envoy
 
-Follow airlock-envoy's README. In short:
+Follow airlock-envoy's README. In short, in its clone:
 
 ```
-sudo install/install-envoy.sh 1.40.2
-sudo install/install-service.sh
+make install
 ```
 
 Then add a listener for yourself in `/etc/airlock-envoy/site.conf`, run
 `sudo airlock-envoy-apply`, and point a project at it with
 `airlock egress proxy /run/airlock-envoy/<you>/<listener>.sock`.
 
+## Optional, with level 2: boxes under gVisor
+
+gVisor puts a user-space kernel between a box and the host's kernel, so a kernel bug the box can
+reach stops being a host escape. It needs rootless Podman and the proxy posture of level 2, and
+costs some speed. Install runsc root-owned, then turn it on in the host config
+(`~/.config/claude-airlock/config`):
+
+```
+sudo bin/update-runsc
+echo AIRLOCK_RUNTIME=runsc >> ~/.config/claude-airlock/config
+airlock doctor
+```
+
+The doctor starts a throwaway box under gVisor and checks it really is one. A box whose
+requirements aren't met is refused, never started on the engine's own runtime instead. What it
+requires, what changes for a box (no per-box memory or process limit; another account's files
+reach it only as copies) and updating runsc: [gvisor.md](gvisor.md).
+
 ## 3 and 4. Agent users and web research
 
-See [agents.md](agents.md).
+See [agents.md](agents.md). This install also puts gVisor's runsc in `/usr/local/bin` (`runsc on`
+in `agents.conf`, the default; `runsc off` skips it). An agent's boxes run under it only where
+its config sets `AIRLOCK_RUNTIME=runsc`.

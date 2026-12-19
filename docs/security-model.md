@@ -151,6 +151,7 @@ write, and widening anything always prompts on the host.
   managed-hooks rule.
 - A process-count cap (`AIRLOCK_PIDS_LIMIT`, default 4096) guards against a fork bomb.
 - An optional RAM ceiling (`AIRLOCK_MEMORY`) can be set per host.
+- Neither applies to a box under gVisor ([below](#a-user-space-kernel-optionally-gvisor)).
 
 ### No new namespaces (seccomp)
 
@@ -196,6 +197,28 @@ The profile also closes kernel interfaces nothing in the box uses:
 
 `airlock doctor` and the image smoke test run under the same profile, and the smoke test
 checks each of these by behaviour, as `dev`.
+
+### A user-space kernel, optionally (gVisor)
+
+Everything above runs on the host's kernel: the container narrows what a box can ask of it, and
+a kernel bug behind a syscall the box may still make is a way out. With `AIRLOCK_RUNTIME=runsc`
+a box runs under gVisor instead, whose user-space kernel answers the box's syscalls itself and
+asks the host's for far fewer. It is opt-in and set on the host only (host config or
+environment; a project can't choose its runtime). The seccomp profile above stays in force
+inside it. What it changes:
+
+- Rootless podman and the proxy posture only: gVisor's network stack has no iptables, so the
+  in-box firewall can't come up. The launcher refuses a box it can't start under gVisor; it
+  never falls back to the engine's own runtime.
+- No per-box memory or process limit (`AIRLOCK_MEMORY`, `AIRLOCK_PIDS_LIMIT`): rootless runsc
+  can't set up cgroups. An agent user's slice limits still hold.
+- A box reaches only host files its account owns or everyone may read; a group or ACL grant
+  doesn't reach it.
+- The host's `kernel.yama.ptrace_scope` has to be 0 or 1.
+- runsc itself becomes part of the boundary: it has to be root's alone, and kept current
+  (`sudo bin/update-runsc`; with the agents toolkit installed, `sudo update-runsc`).
+
+Requirements, the runsc flags and the speed cost: [gvisor.md](gvisor.md).
 
 ### The host is not on the box's network
 
@@ -436,16 +459,18 @@ kernel.unprivileged_bpf_disabled = 1
 net.core.bpf_jit_harden = 2
 kernel.kptr_restrict = 2
 kernel.dmesg_restrict = 1
-kernel.yama.ptrace_scope = 2
+kernel.yama.ptrace_scope = 2     # 1 where boxes run under gVisor, see below
 # optional, see below
 kernel.io_uring_disabled = 2
 ```
 
 Apply with `sudo sysctl --system`, then run `airlock doctor` again. Trade-offs:
 
-- `ptrace_scope = 2` also stops `strace -p` / `gdb -p` without sudo on the host. In a crun
-  box the seccomp profile refuses ptrace whatever the host sets (under gVisor, ptrace is
-  gVisor's own and never reaches the host's).
+- `ptrace_scope = 2` also stops `strace -p` / `gdb -p` without sudo on the host, **and boxes
+  under gVisor: the launcher refuses them at 2 or 3, so set 1 on a host that runs them**
+  ([gvisor.md](gvisor.md#running-boxes-under-gvisor)). In every
+  box the seccomp profile refuses ptrace whatever the host sets (under gVisor the profile is
+  in force inside gVisor, and a box's ptrace would be gVisor's own, never the host's).
 - `io_uring_disabled = 2` is belt and braces: the box's seccomp profile already refuses
   `io_uring_setup`, and this extends that to every process on the host. It breaks the few
   host programs that need io_uring. `1` limits io_uring to the `kernel.io_uring_group`
@@ -464,7 +489,9 @@ Almost every container escape is a bug in the kernel, the OCI runtime (`crun`/`r
 `conmon`, or the network helper (`pasta`/`passt`). Update them with the rest of the
 system, reboot for kernel updates, then run `airlock doctor`, which proves the firewall
 still holds on the new kernel. `make install-airlock` rebuilds the images, so the userland
-inside the box stays current too.
+inside the box stays current too. Where boxes run under gVisor, runsc is one more runtime to
+keep current, and no system package: `bin/update-runsc`
+([gvisor.md](gvisor.md#install-and-update)).
 
 ### Set a memory ceiling
 
@@ -479,6 +506,8 @@ cat /sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/cgroup.c
 Then set `AIRLOCK_MEMORY` in `~/.config/claude-airlock/config` to a generous cap, for
 example about a third of host RAM. The pids cap is on by default. Without a memory cap, a
 runaway build or a compromised agent can push the whole host into swap or the OOM killer.
+Boxes under gVisor get neither cap: limit the account that runs them instead (a systemd slice,
+as the agent users have).
 
 ### No container API socket
 

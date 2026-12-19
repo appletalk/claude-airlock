@@ -117,8 +117,8 @@ the list, or the collections disappear.
 **Two settings are load-bearing:**
 
 - `ANSIBLE_LINT_NODEPS=1` forces ansible-lint's offline mode. By default it installs
-  `requirements.yml` collections and refreshes JSON schemas over the network. The firewall
-  **drops** rather than rejects, so that would stall instead of failing.
+  `requirements.yml` collections and refreshes JSON schemas over the network, which the box
+  refuses; offline mode skips the attempt.
 - `POWERSHELL_UPDATECHECK=Off` and `POWERSHELL_TELEMETRY_OPTOUT=1` do the same for pwsh's
   startup update check.
 

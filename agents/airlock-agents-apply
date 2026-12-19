@@ -100,7 +100,7 @@ while IFS= read -r line || [ -n "$line" ]; do
         runsc)
             # on: install-agents installs gVisor's runsc (bin/update-runsc) and reports updates.
             # off: it installs no runsc (update-runsc itself is part of the toolkit either way).
-            # Boxes don't run under it yet.
+            # Boxes run under it where an agent's config sets AIRLOCK_RUNTIME=runsc (docs/gvisor.md).
             [ "${#w[@]}" = 2 ] && [[ "${w[1]}" =~ ^(on|off)$ ]] || die "$where: want: runsc on|off"
             RUNSC=${w[1]} ;;
         audit)
