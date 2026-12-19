@@ -786,6 +786,18 @@ op_clean() {
   op_clean
 }
 
+@test "operator paste: a clipboard that refuses the path still gets the box's path printed, exit 0" {
+  export CLIPTEST=png; stub_clipboard
+  # (_op_paste writes its own wl-copy stub: put the refusing one on a PATH entry before it)
+  mkdir -p "$BATS_TEST_TMPDIR/refuse"
+  printf '#!/usr/bin/env bash\ncat >/dev/null\nexit 1\n' > "$BATS_TEST_TMPDIR/refuse/wl-copy"; chmod +x "$BATS_TEST_TMPDIR/refuse/wl-copy"
+  PATH_OVERRIDE="$BATS_TEST_TMPDIR/refuse:$STUBBIN:/usr/bin:/bin" run _op_paste
+  [ "$status" -eq 0 ]
+  b="${output% (could not put the path on the clipboard)}"
+  [[ "$b" == "$OPIN/box/pastes/"[0-9]*-[0-9]*.png ]]
+  [ -f "$OPIN/pastes/${b##*/}" ]
+}
+
 @test "operator paste: BMP only (Windows Snipping Tool under WSLg) is converted to PNG" {
   export CLIPTEST=bmp; stub_clipboard; stub_magick
   run _op_paste

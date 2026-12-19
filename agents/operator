@@ -1862,7 +1862,8 @@ case "$cmd" in
         { cp -- "$work/png" "$pub" && chmod 0640 "$pub" && mv -fT -- "$pub" "$f"; } || die "could not move the image into $INBOX/pastes"
         pub=""
         # The path handed on is the one the agent's boxes read: they mount the agent's own copy,
-        # box/pastes (its relay copies the file there within moments), never pastes/ itself.
+        # box/pastes (its relay copies the file there: at once by its watch, else by its timer),
+        # never pastes/ itself.
         f="$INBOX/box/pastes/${f##*/}"
         # The clipboard writer forks an owner that keeps stdout open: never hang a caller's $(...).
         if case "$CLIP_BACKEND" in

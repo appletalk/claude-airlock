@@ -31,7 +31,7 @@ guidance.
   (unset: none this session) with a paste command on the host (`airlock paste` by default).
   "Check the latest paste" (or "the latest 3") means: list it newest first by mtime and read the
   top N. Filenames are in host local time, which can be hours off the box clock. A path the human
-  gives may be the host's name for the file: if nothing is there, read the file of the same name
+  gives for a paste may be the host's name for it: if nothing is there, read the file of the same name
   in `$AIRLOCK_PASTES` (a paste can take a moment to arrive; look again before saying it is
   missing). Never suggest Ctrl+V for an image.
 - **Mounts:** only this project is mounted, writable at its real path. Other folders appear only

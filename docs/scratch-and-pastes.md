@@ -147,7 +147,8 @@ into the writer's own boxes.
 another account's, group grant or not ([gvisor.md](gvisor.md#host-files-under-gvisor)); the
 launcher leaves such a paste dir out and says so. Keep a copy the reader owns and point
 `AIRLOCK_PASTE_DIR` at that. It works the same without gVisor, so it is the form to use
-wherever the runtime may change:
+wherever the runtime may change. The path the writer's `airlock paste` prints is then the
+writer's; the reader's box has the file under the same name in the copy (`$AIRLOCK_PASTES`):
 
 ```
 install -d -m 0700 -o <reader> -g <reader's primary group> /srv/drop/box /srv/drop/box/pastes
