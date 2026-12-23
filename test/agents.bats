@@ -1565,6 +1565,8 @@ Environment=AIRLOCK_CONFIG=/etc/claude-airlock/agents/$u.conf"
             agent-guard) [ "$deny" = "$guard" ] && [ "$rc" = True ] ;;
         esac || { echo "$u: deny='$deny' disableRemoteControl=$rc"; return 1; }
     done
+    # auto mode's checker: Claude Code's own entries first, and what persists named as such
+    jq -e '.autoMode.environment | .[0] == "$defaults" and any(.[]; contains("~/.claude") and contains("persist"))' "$REPO/agents/share/managed-settings-agent.json"
 }
 
 @test "agent's boxes mount its own dirs under the queue's box/, never the queue: requests/ read-write, answers/ and lib/ read-only; agent-web and agent-guard get theirs per run" {
