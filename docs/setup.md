@@ -52,7 +52,7 @@ If that file already exists, merge these keys into it instead. They do five thin
 - **No claude.ai connectors** (`ENABLE_CLAUDEAI_MCP_SERVERS=false`): the account's connectors
   stay out of the host session, as they do in every box.
 
-Your boxes and most agent sessions can still use Remote Control; the host session can't.
+Every box has Remote Control off too, through its own managed settings.
 
 One habit matters as much: **never run an interpreter or build tool on the host with its working
 directory in a checkout a box or an agent user can write** (`python3 -`, `node`, `make`, `npx`,

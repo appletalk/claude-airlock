@@ -51,6 +51,7 @@ see [dedicated-user.md](dedicated-user.md)).
 | `AIRLOCK_CA_REQUIRED` | empty | `1`: an install with no CA certificate from the host's directory is an error. |
 | `AIRLOCK_GROUPS_FILE` | `/etc/claude-airlock/groups` | Which optional groups the dev image is built with. See [Optional image groups](#optional-image-groups). |
 | `AIRLOCK_MANAGED_SETTINGS` | empty | A Claude Code managed-settings drop-in for every box. See [dedicated-user.md](dedicated-user.md). |
+| `AIRLOCK_AUTO_MODE_ENVIRONMENT` | empty | Facts about your site for auto mode's checker: a JSON list of strings root owns. See [dedicated-user.md](dedicated-user.md#describe-your-site-to-auto-mode-airlock_auto_mode_environment). |
 | `AIRLOCK_SETTINGS` | empty | A settings file root owns, used instead of `~/.config/claude-airlock/settings.json`. Also read from the launching environment; the config file's value wins. See [MCP servers and settings](#mcp-servers-and-settings-from-the-host-only). |
 
 Environment only (refused, or not read, from the config file):

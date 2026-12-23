@@ -22,9 +22,9 @@ convs() { printf '%s/.claude/projects/%s' "$h" "$(printf '%s' "$h/development/$1
 idof() { cat "$h/.local/state/agent-session/$1.id"; }
 UUID='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 
-@test "a session runs ~/.local/bin/airlock with Remote Control, its name, and a session id of its own" {
+@test "a session runs ~/.local/bin/airlock with its name and no Remote Control, and a session id of its own" {
     session proj.main
-    [[ "$(calls)" =~ ^--remote-control\ --name\ proj\.main\ --session-id\ ($UUID)$ ]]
+    [[ "$(calls)" =~ ^--name\ proj\.main\ --session-id\ ($UUID)$ ]]
     [ "${BASH_REMATCH[1]}" = "$(idof proj.main)" ]
     grep -qx 'AIRLOCK_PERSIST_LOGIN=1' "$REPO/agents/templates/agent.conf"
 }
@@ -35,7 +35,7 @@ UUID='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
     second="$(idof proj.main)"; [ "$second" != "$first" ]
     mkdir -p "$(convs proj)" && : > "$(convs proj)/$second.jsonl"
     session proj.main
-    [ "$(calls)" = "--remote-control --name proj.main --resume $second" ]
+    [ "$(calls)" = "--name proj.main --resume $second" ]
     [ "$(idof proj.main)" = "$second" ]
 }
 
@@ -44,8 +44,8 @@ UUID='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
     session proj.review; b="$(idof proj.review)"
     [ "$a" != "$b" ]
     mkdir -p "$(convs proj)"; : > "$(convs proj)/$a.jsonl"; sleep 0.01 2>/dev/null; touch "$(convs proj)/$b.jsonl"
-    session proj.main;   [ "$(calls)" = "--remote-control --name proj.main --resume $a" ]
-    session proj.review; [ "$(calls)" = "--remote-control --name proj.review --resume $b" ]
+    session proj.main;   [ "$(calls)" = "--name proj.main --resume $a" ]
+    session proj.review; [ "$(calls)" = "--name proj.review --resume $b" ]
 }
 
 @test "the first run with no state at all: main keeps the newest conversation (as --continue did), others start fresh" {
@@ -53,13 +53,13 @@ UUID='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
     old=11111111-1111-4111-8111-111111111111 new=22222222-2222-4222-8222-222222222222
     : > "$(convs proj)/$old.jsonl"; touch -d '2 days ago' "$(convs proj)/$old.jsonl"; : > "$(convs proj)/$new.jsonl"
     session proj.main
-    [ "$(calls)" = "--remote-control --name proj.main --resume $new" ]
+    [ "$(calls)" = "--name proj.main --resume $new" ]
     session proj.review
-    [[ "$(calls)" == "--remote-control --name proj.review --session-id "* && "$(calls)" != *"$new"* ]]
+    [[ "$(calls)" == "--name proj.review --session-id "* && "$(calls)" != *"$new"* ]]
     # per project: another project's main keeps its own newest
     mkdir -p "$(convs proj2)"; : > "$(convs proj2)/$old.jsonl"
     session proj2.main
-    [ "$(calls)" = "--remote-control --name proj2.main --resume $old" ]
+    [ "$(calls)" = "--name proj2.main --resume $old" ]
 }
 
 @test "the adoption is once per project: wiping ~/.local/state doesn't re-arm it to take another session's conversation" {
@@ -77,7 +77,7 @@ UUID='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
     : > "$(convs proj)/$mine.jsonl"; touch -d '1 hour ago' "$(convs proj)/$mine.jsonl"
     : > "$(convs proj)/agent-x.jsonl"                                   # newest, but not a uuid
     session proj.main
-    [ "$(calls)" = "--remote-control --name proj.main --resume $mine" ]
+    [ "$(calls)" = "--name proj.main --resume $mine" ]
     # another project where review ran first: its id is recorded, so main starts fresh
     mkdir -p "$(convs proj2)"; : > "$(convs proj2)/$mine.jsonl"
     session proj2.review
@@ -93,12 +93,12 @@ UUID='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
     cleared=33333333-3333-4333-8333-333333333333 other=44444444-4444-4444-8444-444444444444
     printf '{"type":"custom-title","customTitle":"proj.main","sessionId":"%s"}\n' "$cleared" > "$(convs proj)/$cleared.jsonl"
     session proj.main
-    [ "$(calls)" = "--remote-control --name proj.main --resume $cleared" ]
+    [ "$(calls)" = "--name proj.main --resume $cleared" ]
     [ "$(idof proj.main)" = "$cleared" ]
     # renamed away later: the last title counts; a newer one named for another session is not ours
     printf '{"type":"custom-title","customTitle":"proj.review","sessionId":"%s"}\n' "$other" > "$(convs proj)/$other.jsonl"
     session proj.main
-    [ "$(calls)" = "--remote-control --name proj.main --resume $cleared" ]
+    [ "$(calls)" = "--name proj.main --resume $cleared" ]
 }
 
 @test "a garbage state id is refused even when a file of that name exists" {
@@ -106,7 +106,7 @@ UUID='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
     echo "not-a-uuid" > "$h/.local/state/agent-session/proj.main.id"; : > "$(convs proj)/not-a-uuid.jsonl"
     : > "$(convs proj)/.agent-session-adopted"
     session proj.main
-    [[ "$(calls)" =~ ^--remote-control\ --name\ proj\.main\ --session-id\ $UUID$ ]]
+    [[ "$(calls)" =~ ^--name\ proj\.main\ --session-id\ $UUID$ ]]
 }
 
 @test "a session records its cgroup for stop (in case tmux is gone)" {
@@ -119,7 +119,7 @@ UUID='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
     for bad in "../../etc/passwd" "x; rm -rf ~" "--settings=/tmp/evil" ""; do
         printf '%s\n' "$bad" > "$h/.local/state/agent-session/proj.main.id"
         session proj.main
-        [[ "$(calls)" =~ ^--remote-control\ --name\ proj\.main\ --session-id\ $UUID$ ]] || { echo "with '$bad': $(calls)"; return 1; }
+        [[ "$(calls)" =~ ^--name\ proj\.main\ --session-id\ $UUID$ ]] || { echo "with '$bad': $(calls)"; return 1; }
     done
 }
 
@@ -277,7 +277,7 @@ stop() { PATH="$T/sb:$PATH" run "$S" "$@"; }
     # web's conversation after a /clear: not yet in web's id file, but it carries web's name
     printf '{"type":"custom-title","customTitle":"proj.web","sessionId":"%s"}\n{"type":"user"}\n' "$webs" > "$(convs proj)/$webs.jsonl"
     session proj.main
-    [ "$(calls)" = "--remote-control --name proj.main --resume $legacy" ] || { echo "$(calls)"; return 1; }
+    [ "$(calls)" = "--name proj.main --resume $legacy" ] || { echo "$(calls)"; return 1; }
 }
 
 @test "the last title counts: a conversation renamed away is not this session's, renamed to it is" {
@@ -286,10 +286,10 @@ stop() { PATH="$T/sb:$PATH" run "$S" "$@"; }
     away=55555555-5555-4555-8555-555555555555 to=66666666-6666-4666-8666-666666666666
     printf '{"customTitle":"proj.main"}\n{"customTitle":"proj.main"}\n{"customTitle":"proj.review"}\n' > "$(convs proj)/$away.jsonl"
     session proj.main
-    [ "$(calls)" = "--remote-control --name proj.main --resume $a" ]
+    [ "$(calls)" = "--name proj.main --resume $a" ]
     printf '{"customTitle":"proj.review"}\n{"customTitle":"proj.main"}\n' > "$(convs proj)/$to.jsonl"
     session proj.main
-    [ "$(calls)" = "--remote-control --name proj.main --resume $to" ]
+    [ "$(calls)" = "--name proj.main --resume $to" ]
 }
 
 @test "an id another session has recorded is never resumed, even from this session's own id file" {
@@ -307,7 +307,7 @@ stop() { PATH="$T/sb:$PATH" run "$S" "$@"; }
     : > "$(convs proj)/88888888-8888-4888-8888-888888888888.jsonl"
     rm -f "$(convs proj)/.agent-session-adopted"
     session proj.main
-    [ "$(calls)" = "--remote-control --name proj.main --resume $a" ]
+    [ "$(calls)" = "--name proj.main --resume $a" ]
 }
 
 @test "main adopts nothing once any session of the project has recorded an id (a /clear'd, still unnamed conversation of another is never taken)" {
@@ -338,7 +338,7 @@ stop() { PATH="$T/sb:$PATH" run "$S" "$@"; }
     old=55555555-5555-4555-8555-555555555555
     printf '{"customTitle":"proj.main"}\n' > "$(convs proj)/$old.jsonl"; touch -d '1 hour ago' "$(convs proj)/$old.jsonl"
     session proj.main
-    [ "$(calls)" = "--remote-control --name proj.main --resume $a" ]
+    [ "$(calls)" = "--name proj.main --resume $a" ]
 }
 
 @test "stop waits on a pane scope whose only processes are in a child cgroup" {

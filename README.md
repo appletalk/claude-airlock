@@ -148,8 +148,7 @@ printf %s 'PASTE_TOKEN' > ~/.config/claude-airlock/token
 chmod 600 ~/.config/claude-airlock/token
 ```
 
-Every box shares this token. For a long-lived box that should log itself in (for Remote
-Control), use `airlock login persist` in that project; see
+Every box shares this token. For a long-lived box that should log itself in, use `airlock login persist` in that project; see
 [docs/install.md](docs/install.md#one-project-that-logs-itself-in).
 
 > **Billing:** the `setup-token` path uses your **subscription quota**, not pay-per-token

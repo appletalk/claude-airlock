@@ -105,6 +105,28 @@ example:
 A file that fails the check stops the launch: a box without the restrictions is not the box
 you configured.
 
+### Describe your site to auto mode: `AIRLOCK_AUTO_MODE_ENVIRONMENT`
+
+In auto mode a checker reads each command before it runs. It knows only what it is told about
+the environment: by default that Claude Code runs on an ordinary machine with open internet.
+The agents' managed settings describe the box itself. Your hosts, repositories and limits go in
+a file of your own, a JSON list of one-line strings under the same rule (root owns it, only root
+may write it; a file that fails the check stops the launch):
+
+```json
+[
+  "**Source control**: git.example.org; the agent pushes branches, a person merges",
+  "**Key internal services**: metrics.example.org, queries only"
+]
+```
+
+The launcher adds them to `autoMode.environment` in the same drop-in, after Claude Code's own
+entries. Those stay, so where one says "None configured", say that yours applies instead.
+`claude auto-mode config` in a box prints the result. This informs the checker and is not a
+boundary: a box can add `autoMode` entries in its own user settings, and what it can reach is
+decided outside it. Keep secrets out of the file: every box can read it, and it is sent to the
+model.
+
 `AIRLOCK_SETTINGS` is its counterpart for ordinary settings: one root-owned settings file for
 every box of the account, used instead of the account's own `settings.json`
 ([configuration.md](configuration.md#mcp-servers-and-settings-from-the-host-only)).

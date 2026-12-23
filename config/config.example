@@ -85,6 +85,10 @@ AIRLOCK_SHARE_BASE="$HOME/development"
 # tools. A file that fails the check stops the launch.
 # AIRLOCK_MANAGED_SETTINGS="/etc/agent/managed-settings.json"
 #
+# Facts about your site for auto mode's checker (hosts, repos, what is off limits): a JSON list
+# of strings, in a file with the same owner rule. docs/dedicated-user.md.
+# AIRLOCK_AUTO_MODE_ENVIRONMENT="/etc/agent/auto-mode-environment.json"
+#
 # Settings for every box of this account, instead of ~/.config/claude-airlock/settings.json: a
 # JSON object of at most 1 MiB in a file root owns, in a tree only root may write (no symlinks),
 # so several accounts can share one. It can grant permissions, set env and run commands
@@ -138,8 +142,7 @@ AIRLOCK_SHARE_BASE="$HOME/development"
 # are disposable, so a per-box login would be intolerable friction. That convenience
 # stops paying for a box that is LONG-LIVED and SINGULAR (one persistent orchestrator
 # session), where a one-time login costs nothing amortised and yields a credential
-# Claude renews itself — which is what Remote Control (steering the session from
-# mobile) needs.
+# Claude renews itself.
 #
 # No extra mount is involved: Claude writes credentials under $HOME/.claude, which is
 # already the persistent per-project bind mount, so the login survives restarts.

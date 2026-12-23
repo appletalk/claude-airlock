@@ -1570,12 +1570,10 @@ fi
 # after every settings file, mounted read-only from this install) keep it off against the
 # box; the engine's -e flags and the box's asserted settings.json are fallbacks.
 #
-# There used to be an `on` switch, because Remote Control refused to run with telemetry off
-# on Claude Code 2.1.154-2.1.282. From 2.1.283, steering a session started on this machine
-# works with telemetry off. Still refused with it off: starting a session onto this machine
-# from another device, and any Remote Control under Trusted Devices; neither is supported
-# here. The switch is retired: a launch clears a leftover `telemetry-on` marker and says so,
-# so no project keeps telemetry on without anyone knowing.
+# There used to be an `on` switch, for Remote Control on older Claude Code versions. Remote
+# Control is off in every box (the same managed settings), so the switch is retired:
+# a launch clears a leftover `telemetry-on` marker and says so, so no project keeps telemetry on
+# without anyone knowing.
 # Error reporting (crash/stack data) is always off too.
 if [ "${1:-}" = "telemetry" ]; then
   case "${2:-show}" in
@@ -1588,9 +1586,8 @@ if [ "${1:-}" = "telemetry" ]; then
     off)
       echo "telemetry for $(basename "$WORKSPACE"): already off (always)" ;;
     on)
-      echo "airlock: telemetry stays off. Remote Control works without it on Claude Code 2.1.283+;" >&2
-      echo "  the 'on' switch was retired (only uses airlock does not support need it: starting a" >&2
-      echo "  session here from another device, or Trusted Devices)." >&2
+      echo "airlock: telemetry stays off; the 'on' switch was retired (it was for Remote Control," >&2
+      echo "  which is off in every box)." >&2
       exit 1 ;;
     *) echo "usage: airlock telemetry [show]" >&2; exit 1 ;;
   esac
@@ -1977,7 +1974,7 @@ SELF_START="$(_airlock_proc_start "$$")"
 # `airlock login persist` drops that convenience for ONE project whose box is
 # LONG-LIVED and SINGULAR (a persistent orchestrator session). A one-time /login
 # costs nothing when amortised over a session measured in days, and it yields a
-# credential Claude renews itself — which is what Remote Control needs.
+# credential Claude renews itself.
 #
 # Mechanically this is just an omission: we skip injecting the token, so Claude
 # finds no credential in the env and runs its own device-flow login. It writes the
@@ -2651,8 +2648,8 @@ if [ -f "$_repo/config/box-settings.json" ] && command -v jq >/dev/null 2>&1; th
     # Clear it and say so once, only now that the box's settings say off.
     if [ -f "$STATE_DIR/telemetry-on" ]; then
       rm -f "$STATE_DIR/telemetry-on"
-      echo "airlock: telemetry was on for $(basename "$WORKSPACE"); it is now always off (Remote Control" >&2
-      echo "  works without it on Claude Code 2.1.283+). Boxes still running keep it until they restart." >&2
+      echo "airlock: telemetry was on for $(basename "$WORKSPACE"); it is now always off." >&2
+      echo "  Boxes still running keep it until they restart." >&2
     fi
   else
     echo "airlock: WARNING: could not assert telemetry off in $_bs; the mounted managed settings still apply" >&2
@@ -2769,21 +2766,41 @@ fi
 # read-only over the image's managed-settings.d below. Emptied each launch.
 mkdir -p "$STATE_DIR/managed-settings.d"
 find "$STATE_DIR/managed-settings.d" -mindepth 1 -delete
-# A host-side managed-settings drop-in (AIRLOCK_MANAGED_SETTINGS, config or environment only): a
-# JSON file root owns and only root may change (the account running the box cannot loosen its own
-# box), copied in here, so the box sees it under /etc/claude-code/managed-settings.d. A file that
-# fails the check stops the launch: these are restrictions, and a box without them is not the box
-# the operator configured.
-if [ -n "${AIRLOCK_MANAGED_SETTINGS:-}" ]; then
-  _ms="$AIRLOCK_MANAGED_SETTINGS"
-  _msr="$(readlink -e "$_ms" 2>/dev/null)" || { echo "claude-airlock: AIRLOCK_MANAGED_SETTINGS '$_ms' does not exist; not launching" >&2; exit 1; }
-  if [ ! -f "$_msr" ] || [ "$(stat -c %u "$_msr")" != 0 ] || (( 8#$(stat -c %a "$_msr") & 8#022 )); then
-    echo "claude-airlock: AIRLOCK_MANAGED_SETTINGS '$_msr' must be a file root owns and only root may write; not launching" >&2; exit 1
+# Host-side managed settings for the box (config or environment only): JSON files root owns and
+# only root may change (the account running the box cannot loosen its own box). They become one
+# drop-in here, which the box sees under /etc/claude-code/managed-settings.d. A file that fails
+# the check stops the launch: a box without it is not the box the operator configured.
+#   AIRLOCK_MANAGED_SETTINGS       a Claude Code managed-settings object (restrictions)
+#   AIRLOCK_AUTO_MODE_ENVIRONMENT  a list of strings, facts about this site for auto mode's
+#                                  checker, added to that object's autoMode.environment
+_managed_file() {  # _managed_file <variable> <path>: its real path, or a message and failure
+  local r
+  r="$(readlink -e "$2" 2>/dev/null)" || { echo "claude-airlock: $1 '$2' does not exist; not launching" >&2; return 1; }
+  if [ ! -f "$r" ] || [ "$(stat -c %u "$r")" != 0 ] || (( 8#$(stat -c %a "$r") & 8#022 )); then
+    echo "claude-airlock: $1 '$r' must be a file root owns and only root may write; not launching" >&2; return 1
   fi
+  printf '%s\n' "$r"
+}
+if [ -n "${AIRLOCK_MANAGED_SETTINGS:-}" ]; then
+  _msr="$(_managed_file AIRLOCK_MANAGED_SETTINGS "$AIRLOCK_MANAGED_SETTINGS")" || exit 1
   if ! command -v jq >/dev/null 2>&1 || ! jq -e 'type == "object"' "$_msr" >/dev/null 2>&1; then
     echo "claude-airlock: AIRLOCK_MANAGED_SETTINGS '$_msr' is not a JSON object (or jq is missing); not launching" >&2; exit 1
   fi
   cp "$_msr" "$STATE_DIR/managed-settings.d/50-host.json"
+fi
+if [ -n "${AIRLOCK_AUTO_MODE_ENVIRONMENT:-}" ]; then
+  _aer="$(_managed_file AIRLOCK_AUTO_MODE_ENVIRONMENT "$AIRLOCK_AUTO_MODE_ENVIRONMENT")" || exit 1
+  # One JSON value; each entry a line of text. "$defaults" keeps Claude Code's own entries.
+  if ! command -v jq >/dev/null 2>&1 || ! jq -es 'length == 1 and (.[0] | type == "array" and length > 0
+      and all(.[]; type == "string" and test("[^ ]") and (test("[[:cntrl:]]") | not)))' "$_aer" >/dev/null 2>&1; then
+    echo "claude-airlock: AIRLOCK_AUTO_MODE_ENVIRONMENT '$_aer' is not a JSON list of one-line strings (or jq is missing); not launching" >&2; exit 1
+  fi
+  _msd="$STATE_DIR/managed-settings.d/50-host.json"
+  if ! _msj="$(if [ -f "$_msd" ]; then cat "$_msd"; else echo '{}'; fi | jq --slurpfile site "$_aer" \
+      '.autoMode.environment = ((.autoMode.environment // ["$defaults"]) + ($site[0] - ["$defaults"]))' 2>/dev/null)"; then
+    echo "claude-airlock: AIRLOCK_AUTO_MODE_ENVIRONMENT '$_aer' could not be added to the managed settings (autoMode.environment there must be a list); not launching" >&2; exit 1
+  fi
+  rm -f "$_msd" && printf '%s\n' "$_msj" > "$_msd" || exit 1
 fi
 # The box's timezone: AIRLOCK_TZ, else $TZ, else the host's zone (timedatectl, or where
 # /etc/localtime points), else UTC. Only a plain zone name is passed on.

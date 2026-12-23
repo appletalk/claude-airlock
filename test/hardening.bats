@@ -331,6 +331,10 @@ _box_settings() { cat "$(state_dir "$1")/dot-claude/settings.json" 2>/dev/null; 
   [ "$output" = "false,false" ]
 }
 
+@test "the image's managed settings turn Remote Control off, and keep request bodies readable to an inspecting proxy" {
+  jq -e '.disableRemoteControl == true and .env.CLAUDE_CODE_GZIP_REQUEST_BODIES == "0"' "$BATS_TEST_DIRNAME/../image/managed-settings.json"
+}
+
 @test "the image's managed settings refuse messages from other Claude sessions" {
   [ "$(jq -r '.crossSessionInbound' "$BATS_TEST_DIRNAME/../image/managed-settings.json")" = refuse ]
 }

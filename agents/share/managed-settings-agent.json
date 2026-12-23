@@ -10,6 +10,15 @@
       "WebSearch"
     ]
   },
+  "disableRemoteControl": true,
   "crossSessionInbound": "refuse",
-  "allowManagedHooksOnly": true
+  "allowManagedHooksOnly": true,
+  "autoMode": {
+    "environment": [
+      "$defaults",
+      "**Host containment** (use this, not 'None configured' above): Claude Code runs in a rootless container sandbox (a box), not on a developer machine. The box is disposable; the project directory is mounted from the host and is not. The host's other files, its container engine and its users' sessions are outside the box.",
+      "**Network posture** (use this, not 'None configured' above): the box has no network of its own, only loopback. Everything else goes through one filtering proxy outside the box, which passes listed hosts and requests and refuses the rest. A cloud metadata endpoint is not meant to be reachable.",
+      "**Secrets management** (use this, not 'None configured' above): credentials for the services behind the proxy are added by the proxy, outside the box, and are not in the box. Claude Code's own login is in the box; it is never a task credential."
+    ]
+  }
 }

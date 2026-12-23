@@ -57,10 +57,11 @@ STUB
 @test "the box-writable .airlock/config can't add an extra mount or managed settings" {
   p="$(mkproj emproj)"
   mkdir -p "$p/.airlock"
-  printf 'AIRLOCK_EXTRA_MOUNTS=%s:rw\nextra_mounts = %s:rw\nAIRLOCK_MANAGED_SETTINGS=/x\n' "$Q/requests" "$Q/requests" > "$p/.airlock/config"
+  printf 'AIRLOCK_EXTRA_MOUNTS=%s:rw\nextra_mounts = %s:rw\nAIRLOCK_MANAGED_SETTINGS=/x\nAIRLOCK_AUTO_MODE_ENVIRONMENT=/y\n' "$Q/requests" "$Q/requests" > "$p/.airlock/config"
   run _launch "$p"
   if engine_args | grep -q -- "$Q/requests:"; then echo "mounted from .airlock/config"; return 1; fi
   [[ "$output" != *"AIRLOCK_MANAGED_SETTINGS '/x'"* ]]
+  [[ "$output" != *"AIRLOCK_AUTO_MODE_ENVIRONMENT '/y'"* ]]
 }
 
 @test "extra mounts refused: no mode, world-writable, not root's or ours, a parent not root's, a system dir, a symlink, the workspace" {
@@ -121,6 +122,48 @@ STUB
   printf '0 %s\n' "$f" >> "$FO"; printf '664 %s\n' "$f" >> "$FM"; stops "must be a file root owns"
   printf '644 %s\n' "$f" >> "$FM"; printf '[1,2]\n' > "$f"; stops "not a JSON object"
   printf 'not json\n' > "$f"; stops "not a JSON object"
+}
+
+# The agents' own drop-in and a site's facts for auto mode: one file, nothing of either lost.
+@test "auto mode environment: the site's list is added to the drop-in, or makes one; relaunching doesn't repeat it" {
+  p="$(mkproj ame)"; sd="$(state_dir "$p")/managed-settings.d"
+  f="$T/ms.json"; cp "$BATS_TEST_DIRNAME/../agents/share/managed-settings-agent.json" "$f"
+  e="$T/env.json"; printf '["$defaults","**Site**: it'"'"'s \\"here\\" $(id)"]\n' > "$e"
+  printf '0 %s\n' "$f" "$e" >> "$FO"; printf '644 %s\n' "$f" "$e" >> "$FM"
+  printf 'AIRLOCK_MANAGED_SETTINGS=%s\nAIRLOCK_AUTO_MODE_ENVIRONMENT=%s\n' "$f" "$e" > "$CFG"
+  for _ in 1 2; do
+    : > "$ENGINE_ARGS_FILE"; _launch "$p" >/dev/null 2>&1 || true
+    engine_args | grep -q '^ENGINE_INVOKED='
+    jq -e --slurpfile a "$f" '. == ($a[0] | .autoMode.environment += ["**Site**: it'"'"'s \"here\" $(id)"])' "$sd/50-host.json"
+  done
+  [ "$(jq -r '[.autoMode.environment[] | select(. == "$defaults")] | length' "$sd/50-host.json")" = 1 ]
+  printf 'AIRLOCK_AUTO_MODE_ENVIRONMENT=%s\n' "$e" > "$CFG"
+  _launch "$p" >/dev/null 2>&1 || true
+  jq -e 'keys == ["autoMode"] and (.autoMode.environment | length == 2 and .[0] == "$defaults")' "$sd/50-host.json"
+}
+
+@test "auto mode environment refused (the launch stops): missing, not root's, writable by others, not a list of one-line strings" {
+  p="$(mkproj ameref)"
+  e="$T/env.json"; printf '["a"]\n' > "$e"
+  stops() {  # stops <message part>
+    printf 'AIRLOCK_AUTO_MODE_ENVIRONMENT=%s\n%s\n' "${AE:-$e}" "${MORE:-}" > "$CFG"
+    : > "$ENGINE_ARGS_FILE"; run _launch "$p"
+    [ "$status" -ne 0 ]
+    [[ "$output" == *"AIRLOCK_AUTO_MODE_ENVIRONMENT"*"$1"* ]] || { echo "no '$1': $output"; return 1; }
+    if engine_args | grep -q '^ENGINE_INVOKED='; then echo "launched anyway"; return 1; fi
+  }
+  AE="$T/none.json" stops "does not exist"
+  printf '644 %s\n' "$e" >> "$FM"; stops "must be a file root owns"
+  ln -sf "$e" "$T/env-link.json"; AE="$T/env-link.json" stops "must be a file root owns"   # the target's owner counts
+  printf '0 %s\n' "$e" >> "$FO"; printf '664 %s\n' "$e" >> "$FM"; stops "must be a file root owns"
+  printf '644 %s\n' "$e" >> "$FM"
+  for bad in '{"a":1}' '"a"' '[]' '[1]' '["a",null]' '["  "]' '["a\nb"]' '["a"] ["b"]' 'not json' ''; do
+    printf '%s\n' "$bad" > "$e"; stops "not a JSON list" || { echo "with: $bad"; return 1; }
+  done
+  # managed settings whose own autoMode.environment is no list: stopped, not launched without it
+  printf '["a"]\n' > "$e"; f="$T/ms.json"; printf '{"autoMode":{"environment":"x"}}\n' > "$f"
+  printf '0 %s\n' "$f" >> "$FO"; printf '644 %s\n' "$f" >> "$FM"
+  MORE="AIRLOCK_MANAGED_SETTINGS=$f" stops "could not be added"
 }
 
 @test "AIRLOCK_SETTINGS: a root-owned JSON object reaches the session through --settings, instead of the account's own file" {

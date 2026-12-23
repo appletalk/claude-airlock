@@ -115,7 +115,7 @@ tier**: logging in to each box by hand would be unusable friction.
 
 For a box that is long-lived and singular (a persistent orchestrator session), the shared
 token stops paying. A one-time login costs nothing there, and it yields a credential Claude
-renews itself, which is what Remote Control (steering the session from your phone) needs.
+renews itself.
 
 The setting is per project, so every other project keeps the shared token:
 
@@ -168,14 +168,15 @@ What holds against the box is Claude Code's managed settings,
   clone; there, add it by hand if you want it
   (`/plugin marketplace add anthropics/claude-plugins-official`). Claude Code's built-in
   plugins are unaffected;
-- refuse messages from your other Claude sessions (`crossSessionInbound`). Cross-session
-  messaging reaches across machines over Remote Control, so any session on the account
-  could otherwise steer a box. Driving the box yourself from the app over Remote Control is
-  unaffected.
+- turn Remote Control off (`disableRemoteControl`): no box can be steered from the app or
+  another device, and there is no switch to allow it;
+- refuse messages from your other Claude sessions (`crossSessionInbound`), so no session on
+  the account can steer a box;
+- send request bodies uncompressed (`CLAUDE_CODE_GZIP_REQUEST_BODIES=0`): a proxy that inspects
+  the traffic to Anthropic refuses a body it can't read;
 - ask you before the box's Claude sends a message to a session on another machine
   (`isolatePeerMachines`), even in auto or bypass mode. Messages to its own subagents and to
-  sessions on the same machine are unaffected. It does not hide the account's other sessions:
-  the box can still list them while it is on Remote Control.
+  sessions on the same machine are unaffected.
 
 The launcher mounts the file read-only from the install into every box (the image carries
 a copy too). Claude applies it after every settings file the box can write (its
@@ -189,14 +190,6 @@ box's `settings.json` at each launch.
 ```sh
 airlock telemetry show    # always off
 ```
-
-**Remote Control.** Steering a session you started on this machine works with telemetry
-off (Claude Code 2.1.283 or later). Two Remote Control
-uses still need telemetry and are not supported in a box: starting a new session onto this
-machine from another device, and Remote Control under Trusted Devices.
-
-Never set `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC` or `DISABLE_GROWTHBOOK` in a box you
-want to steer remotely: they turn off feature-flag evaluation, which Remote Control needs.
 
 ## Statusline
 
