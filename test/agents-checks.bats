@@ -1055,8 +1055,6 @@ audit_render() { rm -rf "$T/ar"; "$P" --render "$T/ar" >/dev/null; }
         ! grep -q 'systemd-journal' "$u/$f" || { echo "$f"; return 1; }
     done
     # nothing dropped for volume
-    # the longest command line Linux takes, as journalctl's JSON writes odd bytes, still fits a line
-    [ "$(sed -n 's/^        max_length: //p' "$T/ar/etc/airlock-audit/vector.yaml")" -ge $((2097152 * 5)) ] || return 1
     ! grep -q 'type: throttle' "$T/ar/etc/airlock-audit/vector.yaml" || return 1
     # vmauth's own endpoints take a throwaway key made at each start, never stored
     grep -qx 'RuntimeDirectory=airlock-audit-vmauth' "$u/airlock-audit-vmauth.service" || return 1
@@ -1146,7 +1144,7 @@ audit_render() { rm -rf "$T/ar"; "$P" --render "$T/ar" >/dev/null; }
     [ "$(cat "$T"/vt/*.rc | sort -u)" = 0 ] || { echo "$output"; return 1; }
     [[ "$output" != *failed* ]] || return 1
     cases="$(grep -c '^  - name:' "$REPO/test/fixtures/audit-vector-tests.yaml")"
-    [ "$cases" -ge 164 ] && [ "$(grep -c '\.\.\. passed' <<< "$output")" -eq "$cases" ] || return 1
+    [ "$cases" -ge 198 ] && [ "$(grep -c '\.\.\. passed' <<< "$output")" -eq "$cases" ] || return 1
     # Stream fields: only the pipeline's own fixed sets, never a field a box chooses (a host, a
     # path): each new value would be a new stream.
     [ "$(grep -c '_stream_fields:' "$T/v.yaml")" -eq 1 ] || return 1

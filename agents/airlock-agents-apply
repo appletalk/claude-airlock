@@ -1107,14 +1107,17 @@ sources:
     framing:
       method: newline_delimited
       newline_delimited:
-        # A line over this is dropped whole, unrated. A sudo attempt with the longest command line
-        # Linux takes (2 MiB) is about 10 MB here, each byte of it a number.
-        max_length: 33554432
+        # A longer line is dropped whole: Vector's memory limit allows no more. Vector says so in
+        # its own log, which comes back through here as audit.kind line-too-long.
+        max_length: 1048576
 transforms:
   # journalctl -o json: MESSAGE -> message, _HOSTNAME -> host, the time journald received the
   # line (not the sender's _SOURCE_REALTIME_TIMESTAMP). A field with control characters or
-  # invalid UTF-8 arrives as a byte array: made text again, "?" for each control character, so
-  # one odd byte in a header can't hide who a line is about or that it was refused. A field sent
+  # invalid UTF-8 arrives as a byte array: made text again, so one odd byte in a header can't hide
+  # who a line is about or that it was refused. Terminal colour codes and control characters become
+  # a space, never something a credential's mask could trip over. A word with one inside it is
+  # withheld with the two after it (it may be the name of what follows): the masks can't recognise
+  # either in pieces. Only the first 16 KiB: each field is cut at 8 KiB below anyway. A field sent
   # more than once arrives as an array of values: withheld, their number kept.
   journal_fields:
     type: remap
@@ -1127,13 +1130,20 @@ transforms:
       . = map_values(.) -> |v| {
         if is_array(v) {
           a = array!(v)
+          size = length(a)
+          withheld = "withheld: not plain text (" + to_string(size) + " values)"
           if is_integer(a[0]) {
+            if size > 16384 { a = slice!(a, 0, 16384) }
             hex = map_values(a) -> |b| { h = format_int(to_int(b) ?? 63, 16) ?? "3f"; if length(h) == 1 { "0" + h } else { h } }
             t = decode_base16(join(hex) ?? "") ?? ""
-            replace(t, r'[\x{00}-\x{08}\x{0b}-\x{1f}\x{7f}-\x{9f}]', "?")
-          } else {
-            "withheld: not plain text (" + to_string(length(a)) + " values)"
-          }
+            if t == "" { withheld } else {
+              if size > 16384 { t = replace(t, r'\S*$', "") + "...[cut, " + to_string(size) + " bytes]" }
+              t = replace(t, r'\x{1b}\[[0-?]*[ -/]*[@-~]', "\u{1}")
+              t = replace(t, r'[\x{00}-\x{08}\x{0b}-\x{1f}\x{7f}-\x{9f}\x{fffd}]', "\u{1}")
+              t = replace(t, r'[^\s"\x27\x{01}]+(?:\x{01}+[^\s"\x27\x{01}]+)+(?:[\s\x{01}]+[^\s"\x27\x{01}]+){0,2}', "[withheld: control characters in a word]")
+              replace(t, "\u{1}", " ")
+            }
+          } else { withheld }
         } else { v }
       }
       m = del(.MESSAGE)
@@ -1208,6 +1218,7 @@ transforms:
       if dropped { kind = "nft-drop"
       } else if box_drop { kind = "box-drop"
       } else if suppressed { kind = "journald-suppressed"
+      } else if unit == "airlock-audit-vector.service" && contains(msg, "larger than max_length") { kind = "line-too-long"
       } else if store_unit { kind = "store"
       } else if envoy_unit { kind = "envoy-service"
       } else if (by_agent || by_owner) && priv { kind = "privilege"
@@ -1337,7 +1348,7 @@ $(for r in "${ROLES[@]}"; do printf '      if agent == "" && n >= %s && n < %s {
         # The session's id tells these apart nowhere (an audit session's where the host gives logins
         # one, else logind's c<N>), so the line stays visible below the default medium view.
         sev = "low"
-      } else if ends_with(k, "-refused") || k == "envoy-unreadable" || k == "login" || k == "journald-suppressed" { sev = "medium"
+      } else if ends_with(k, "-refused") || k == "envoy-unreadable" || k == "line-too-long" || k == "login" || k == "journald-suppressed" { sev = "medium"
       } else if k == "envoy-allowed" && contains(to_string(.envoy.would_refuse) ?? "", "unknown-path") {
         # An intercepted request on an endpoint not on the list, let through (paths log): what
         # the path list needs before enforce, so it shows in the default view.

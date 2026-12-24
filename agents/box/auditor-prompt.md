@@ -79,7 +79,8 @@ your account.
   resolver: there should be none; a burst of them, seconds apart, is one finding, so report it
   once with its count, first and last time, and unit), `journald-suppressed` (journald dropped some
   of these lines for rate), `envoy-unreadable` (one of the proxy's records that
-  can't be read as one: say so, and look at the journal's own line), `envoy-service` (the proxy's own units), `store` (the store's own
+  can't be read as one: say so, and look at the journal's own line), `line-too-long` (a journal
+  line of over 1 MB was dropped before this store: someone may be hiding one, so report its time), `envoy-service` (the proxy's own units), `store` (the store's own
   units), `agent-process` (anything else an agent or its boxes logged).
 - `audit.agent` (which agent it is about), `audit.session` (`<project>.<name>`, from the session
   unit's name: a label the sender can set), `audit.severity` (`high`, `medium`, `low`, `info`:

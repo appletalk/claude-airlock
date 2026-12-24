@@ -372,7 +372,8 @@ machine (nothing leaves it):
     naming an agent), `session` (the agents' managers and their units), `nft-drop`, `box-drop`
     (passt or pasta, by its binary, dropping a datagram a box sent outside the proxy: direct DNS,
     say), `journald-suppressed`, `envoy-unreadable` (a line of Envoy's that
-    should have been a record and can't be read as one), `envoy-service` (Envoy's units' other lines), `store` (the store's
+    should have been a record and can't be read as one), `line-too-long` (a journal
+    line of over 1 MB, dropped before the store: it is in the journal at that time), `envoy-service` (Envoy's units' other lines), `store` (the store's
     own units), `agent-process` (anything else an agent or its boxes logged);
   - `audit.agent`: the agent the line is about (by uid, a box's subordinate id, the session's
     owner, the manager's uid, logind's own `USER_ID` field, or the `(owned by unix-user:X)` tail
@@ -388,7 +389,8 @@ machine (nothing leaves it):
     attempt (polkit only when it refused; `pam_systemd_home`'s "no system bus" line within it
     medium, a known complaint the agents' sandbox causes, kept visible because a sudo killed at
     its prompt leaves only that line) or a dropped packet; `medium` for a refusal, a box-drop, an
-    unusual login, journald suppressing the agents' lines or the store's own errors; `low` for a
+    unusual login, journald suppressing the agents' lines, an unreadable Envoy record, a line too long to store
+    or the store's own errors; `low` for a
     failing session, Envoy service or agent process; `info` for the rest: a user manager's
     session, every session's end, a user manager saying it has no system bus, and `low` for logind's
     new `user`/`tty` sessions for an agent: routinely the operator command's `machinectl shell`,
