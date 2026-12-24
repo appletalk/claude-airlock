@@ -6,9 +6,24 @@ tests:
   - name: a journalctl json line becomes message, host and journald's own time
     inputs: [{insert_at: journal_fields, type: log, log_fields: {message: '{"MESSAGE":"hello","_HOSTNAME":"h1","_UID":"1100","__REALTIME_TIMESTAMP":"1763251200000000","_SOURCE_REALTIME_TIMESTAMP":"1000000","__CURSOR":"s=x"}'}}]
     outputs: [{extract_from: journal_fields, conditions: [{type: vrl, source: 'assert_eq!(.message, "hello"); assert_eq!(.host, "h1"); assert_eq!(._UID, "1100"); assert_eq!(.timestamp, t''2025-11-16T00:00:00Z''); assert!(!exists(.MESSAGE) && !exists(.__CURSOR))'}]}]
-  - name: a byte-array field (control characters, invalid UTF-8) is withheld, its size kept
-    inputs: [{insert_at: journal_fields, type: log, log_fields: {message: '{"MESSAGE":[27,91,51,49,109,116,111,107],"_UID":"1100","__REALTIME_TIMESTAMP":"1763251200000000"}'}}]
-    outputs: [{extract_from: journal_fields, conditions: [{type: vrl, source: 'assert_eq!(.message, "withheld: not plain text (8 values)")'}]}]
+  - name: "a byte-array field (control characters, invalid UTF-8) is text again, each control character a ?"
+    inputs: [{insert_at: journal_fields, type: log, log_fields: {message: '{"MESSAGE":[27,91,51,49,109,116,111,107,255,9],"_UID":"1100","__REALTIME_TIMESTAMP":"1763251200000000"}'}}]
+    outputs: [{extract_from: journal_fields, conditions: [{type: vrl, source: 'm = string!(.message); assert!(starts_with(m, "?[31mtok"), m); assert!(!contains(m, "withheld")); assert!(ends_with(m, "\t"))'}]}]
+  - name: "a field sent twice (an array of values) is withheld, their number kept"
+    inputs: [{insert_at: journal_fields, type: log, log_fields: {message: '{"MESSAGE":["a","b"],"_UID":"1100","__REALTIME_TIMESTAMP":"1763251200000000"}'}}]
+    outputs: [{extract_from: journal_fields, conditions: [{type: vrl, source: 'assert_eq!(.message, "withheld: not plain text (2 values)")'}]}]
+  - name: "a refused request can't hide behind an odd byte in a header: still refused, with its agent"
+    inputs: [{insert_at: journal_fields, type: log, log_fields: {message: '{"_UID": "980", "_SYSTEMD_UNIT": "airlock-envoy.service", "_TRANSPORT": "stdout", "PRIORITY": "6", "__REALTIME_TIMESTAMP": "1763251200000000", "MESSAGE": [123, 34, 107, 105, 110, 100, 34, 58, 34, 105, 110, 116, 101, 114, 99, 101, 112, 116, 34, 44, 34, 117, 115, 101, 114, 34, 58, 34, 97, 103, 101, 110, 116, 34, 44, 34, 104, 111, 115, 116, 34, 58, 34, 97, 112, 105, 46, 97, 110, 116, 104, 114, 111, 112, 105, 99, 46, 99, 111, 109, 34, 44, 34, 109, 101, 116, 104, 111, 100, 34, 58, 34, 80, 79, 83, 84, 34, 44, 34, 112, 97, 116, 104, 34, 58, 34, 47, 118, 49, 47, 102, 105, 108, 101, 115, 34, 44, 34, 114, 101, 102, 117, 115, 101, 100, 34, 58, 34, 110, 101, 118, 101, 114, 45, 112, 97, 116, 104, 34, 44, 34, 100, 101, 116, 97, 105, 108, 115, 34, 58, 34, 108, 117, 97, 95, 114, 101, 115, 112, 111, 110, 115, 101, 34, 44, 34, 115, 116, 97, 116, 117, 115, 34, 58, 52, 48, 48, 44, 34, 102, 108, 97, 103, 115, 34, 58, 34, 45, 34, 44, 34, 114, 111, 117, 116, 101, 34, 58, 34, 97, 112, 105, 34, 44, 34, 117, 115, 101, 114, 95, 97, 103, 101, 110, 116, 34, 58, 34, 120, 194, 133, 121, 34, 125]}'}}]
+    outputs: [{extract_from: redact, conditions: [{type: vrl, source: 'assert_eq!(.audit.kind, "envoy-refused"); assert_eq!(.audit.agent, "agent"); assert_eq!(.audit.severity, "medium"); assert_eq!(.audit.dest, "api.anthropic.com")'}]}]
+  - name: "a secret in a byte-array line is blanked like any other"
+    inputs: [{insert_at: journal_fields, type: log, log_fields: {message: '{"_UID": "980", "_SYSTEMD_UNIT": "airlock-envoy.service", "_TRANSPORT": "stdout", "PRIORITY": "6", "__REALTIME_TIMESTAMP": "1763251200000000", "MESSAGE": [27, 32, 116, 111, 107, 101, 110, 32, 115, 107, 45, 97, 110, 116, 45, 111, 97, 116, 48, 49, 45, 97, 49, 66, 50, 97, 49, 66, 50, 97, 49, 66, 50, 97, 49, 66, 50, 97, 49, 66, 50, 97, 49, 66, 50, 97, 49, 66, 50, 97, 49, 66, 50, 97, 49, 66, 50, 97, 49, 66, 50, 97, 49, 66, 50, 97, 49, 66, 50]}'}}]
+    outputs: [{extract_from: redact, conditions: [{type: vrl, source: 'assert!(!contains(string!(.message), "a1B2a1B2"))'}]}]
+  - name: "a record of Envoy's that can't be read as one is medium, not a service's chatter"
+    inputs: [{insert_at: journal_fields, type: log, log_fields: {message: '{"_UID": "980", "_SYSTEMD_UNIT": "airlock-envoy.service", "_TRANSPORT": "stdout", "PRIORITY": "6", "__REALTIME_TIMESTAMP": "1763251200000000", "MESSAGE": "{\"kind\":\"intercept\",\"user\":\"agent\",\"refused\":\"nev"}'}}]
+    outputs: [{extract_from: redact, conditions: [{type: vrl, source: 'assert_eq!(.audit.kind, "envoy-unreadable"); assert_eq!(.audit.severity, "medium")'}]}]
+  - name: "Envoy's own plain lines stay info"
+    inputs: [{insert_at: journal_fields, type: log, log_fields: {message: '{"_UID": "980", "_SYSTEMD_UNIT": "airlock-envoy.service", "_TRANSPORT": "stdout", "PRIORITY": "6", "__REALTIME_TIMESTAMP": "1763251200000000", "MESSAGE": "[2026-01-01][1][warning] something"}'}}]
+    outputs: [{extract_from: redact, conditions: [{type: vrl, source: 'assert_eq!(.audit.kind, "envoy-service"); assert_eq!(.audit.severity, "info")'}]}]
   - name: a line that isn't a JSON object is dropped
     inputs: [{insert_at: journal_fields, type: log, log_fields: {message: 'Failed to open journal'}}]
     no_outputs_from: [journal_fields]

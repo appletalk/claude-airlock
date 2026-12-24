@@ -371,7 +371,8 @@ machine (nothing leaves it):
     when no authentication agent could be asked), `login` (logind or machined
     naming an agent), `session` (the agents' managers and their units), `nft-drop`, `box-drop`
     (passt or pasta, by its binary, dropping a datagram a box sent outside the proxy: direct DNS,
-    say), `journald-suppressed`, `envoy-service` (Envoy's units' other lines), `store` (the store's
+    say), `journald-suppressed`, `envoy-unreadable` (a line of Envoy's that
+    should have been a record and can't be read as one), `envoy-service` (Envoy's units' other lines), `store` (the store's
     own units), `agent-process` (anything else an agent or its boxes logged);
   - `audit.agent`: the agent the line is about (by uid, a box's subordinate id, the session's
     owner, the manager's uid, logind's own `USER_ID` field, or the `(owned by unix-user:X)` tail

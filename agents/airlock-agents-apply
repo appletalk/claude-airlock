@@ -1107,12 +1107,15 @@ sources:
     framing:
       method: newline_delimited
       newline_delimited:
-        max_length: 1048576
+        # A line over this is dropped whole, unrated. A sudo attempt with the longest command line
+        # Linux takes (2 MiB) is about 10 MB here, each byte of it a number.
+        max_length: 33554432
 transforms:
   # journalctl -o json: MESSAGE -> message, _HOSTNAME -> host, the time journald received the
   # line (not the sender's _SOURCE_REALTIME_TIMESTAMP). A field with control characters or
-  # invalid UTF-8 arrives as a byte array (a repeated field as an array of values), which
-  # redaction can't read: withheld, its length kept.
+  # invalid UTF-8 arrives as a byte array: made text again, "?" for each control character, so
+  # one odd byte in a header can't hide who a line is about or that it was refused. A field sent
+  # more than once arrives as an array of values: withheld, their number kept.
   journal_fields:
     type: remap
     inputs: [journal]
@@ -1121,7 +1124,18 @@ transforms:
       j, err = parse_json(to_string(.message) ?? "")
       if err != null || !is_object(j) { abort }
       . = object!(j)
-      . = map_values(.) -> |v| { if is_array(v) { "withheld: not plain text (" + to_string(length(array!(v))) + " values)" } else { v } }
+      . = map_values(.) -> |v| {
+        if is_array(v) {
+          a = array!(v)
+          if is_integer(a[0]) {
+            hex = map_values(a) -> |b| { h = format_int(to_int(b) ?? 63, 16) ?? "3f"; if length(h) == 1 { "0" + h } else { h } }
+            t = decode_base16(join(hex) ?? "") ?? ""
+            replace(t, r'[\x{00}-\x{08}\x{0b}-\x{1f}\x{7f}-\x{9f}]', "?")
+          } else {
+            "withheld: not plain text (" + to_string(length(a)) + " values)"
+          }
+        } else { v }
+      }
       m = del(.MESSAGE)
       .message = if is_string(m) { m } else { "" }
       h = del(._HOSTNAME)
@@ -1258,6 +1272,9 @@ $(for r in "${ROLES[@]}"; do printf '      if agent == "" && n >= %s && n < %s {
             .envoy.authority = to_string(.envoy.host) ?? ""
           }
           .log_type = if unit == "airlock-envoy-web.service" { "envoy-web" } else { "envoy-access" }
+        } else if starts_with(to_string(.message) ?? "", "{") {
+          # Meant as one of Envoy's records and not readable as one: never just a service's chatter.
+          .audit.kind = "envoy-unreadable"
         }
       }
       # Envoy's lines: refused or allowed, by the same rules as the operator's audit denies:
@@ -1320,7 +1337,7 @@ $(for r in "${ROLES[@]}"; do printf '      if agent == "" && n >= %s && n < %s {
         # The session's id tells these apart nowhere (an audit session's where the host gives logins
         # one, else logind's c<N>), so the line stays visible below the default medium view.
         sev = "low"
-      } else if ends_with(k, "-refused") || k == "login" || k == "journald-suppressed" { sev = "medium"
+      } else if ends_with(k, "-refused") || k == "envoy-unreadable" || k == "login" || k == "journald-suppressed" { sev = "medium"
       } else if k == "envoy-allowed" && contains(to_string(.envoy.would_refuse) ?? "", "unknown-path") {
         # An intercepted request on an endpoint not on the list, let through (paths log): what
         # the path list needs before enforce, so it shows in the default view.
