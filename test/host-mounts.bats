@@ -97,15 +97,30 @@ STUB
   ! engine_args | grep -q '^ENGINE_INVOKED=' || false
 }
 
+# The drop-in lives in the session's own directory, gone when the launcher exits: the stub
+# engine keeps a copy of what it was given.
+keep_dropin() {
+  KEEP="$T/kept"
+  mv "$STUBBIN/$ENGINE" "$STUBBIN/$ENGINE.real"
+  cat > "$STUBBIN/$ENGINE" <<STUB
+#!/usr/bin/env bash
+for a in "\$@"; do case "\$a" in *:/etc/claude-code/managed-settings.d:ro) rm -rf "$KEEP"; cp -r "\${a%%:*}" "$KEEP" ;; esac; done
+exec "$STUBBIN/$ENGINE.real" "\$@"
+STUB
+  chmod +x "$STUBBIN/$ENGINE"
+}
+dropin() { engine_args | sed -n 's#^\(.*\):/etc/claude-code/managed-settings.d:ro$#\1#p' | tail -1; }
+
 @test "managed settings: a root-owned JSON object is copied in as the box's managed-settings drop-in" {
+  keep_dropin
   p="$(mkproj ms)"
   f="$T/ms.json"; printf '{"permissions":{"deny":["SendMessage","ListAgents"]}}\n' > "$f"
   printf '0 %s\n' "$f" >> "$FO"; printf '644 %s\n' "$f" >> "$FM"
   printf 'AIRLOCK_MANAGED_SETTINGS=%s\n' "$f" > "$CFG"
   _launch "$p" >/dev/null 2>&1 || true
-  sd="$AIRLOCK_HOME/.config/claude-airlock/state/$(_slug "$p")/managed-settings.d"
-  cmp -s "$f" "$sd/50-host.json"
-  engine_args | grep -qx -- "$sd:/etc/claude-code/managed-settings.d:ro"
+  sd="$(dropin)"
+  case "$sd" in "$(state_dir "$p")"/box-config.*/managed-settings.d) ;; *) echo "not host-only: $sd"; return 1 ;; esac
+  cmp -s "$f" "$KEEP/50-host.json"
 }
 
 @test "managed settings refused (the launch stops): missing, not root's, writable by others, not a JSON object" {
@@ -122,11 +137,16 @@ STUB
   printf '0 %s\n' "$f" >> "$FO"; printf '664 %s\n' "$f" >> "$FM"; stops "must be a file root owns"
   printf '644 %s\n' "$f" >> "$FM"; printf '[1,2]\n' > "$f"; stops "not a JSON object"
   printf 'not json\n' > "$f"; stops "not a JSON object"
+  printf '{"a":1} {}\n' > "$f"; stops "not a JSON object"                            # two documents
+  printf '{"a":1}\n' > "$f"; mkdir "$T/open"; cp "$f" "$T/open/ms.json"
+  printf '0 %s\n' "$T/open" "$T/open/ms.json" >> "$FO"; printf '777 %s\n' "$T/open" >> "$FM"; printf '644 %s\n' "$T/open/ms.json" >> "$FM"
+  MS="$T/open/ms.json" stops "in a tree of such directories"                         # a parent others can write
 }
 
 # The agents' own drop-in and a site's facts for auto mode: one file, nothing of either lost.
 @test "auto mode environment: the site's list is added to the drop-in, or makes one; relaunching doesn't repeat it" {
-  p="$(mkproj ame)"; sd="$(state_dir "$p")/managed-settings.d"
+  keep_dropin
+  p="$(mkproj ame)"; sd="$T/kept"
   f="$T/ms.json"; cp "$BATS_TEST_DIRNAME/../agents/share/managed-settings-agent.json" "$f"
   e="$T/env.json"; printf '["$defaults","**Site**: it'"'"'s \\"here\\" $(id)"]\n' > "$e"
   printf '0 %s\n' "$f" "$e" >> "$FO"; printf '644 %s\n' "$f" "$e" >> "$FM"
@@ -161,7 +181,7 @@ STUB
     printf '%s\n' "$bad" > "$e"; stops "not a JSON list" || { echo "with: $bad"; return 1; }
   done
   # managed settings whose own autoMode.environment is no list: stopped, not launched without it
-  printf '["a"]\n' > "$e"; f="$T/ms.json"; printf '{"autoMode":{"environment":"x"}}\n' > "$f"
+  printf '["a"]\n' > "$e"; f="$T/ms.json"; printf '{"autoMode":{"environment":false}}\n' > "$f"
   printf '0 %s\n' "$f" >> "$FO"; printf '644 %s\n' "$f" >> "$FM"
   MORE="AIRLOCK_MANAGED_SETTINGS=$f" stops "could not be added"
 }

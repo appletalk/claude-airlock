@@ -795,8 +795,28 @@ WORKSPACE="$PWD"
 # grant is refused outright rather than prompted: there is no reading of "the sandbox
 # needs to reach the machine it is sandboxed from" that this file should be able to make.
 # An operator who really means it has AIRLOCK_EXTRA_EGRESS in the host config.
+_airlock_ip6_full() {   # IPv6 literal $1 as eight plain lowercase groups, or failure
+  local a="${1,,}" l r i out=""; local -a L=() R=()
+  [[ "$a" =~ ^[0-9a-f:]+$ ]] || return 1
+  l="${a%%::*}"; r=""; [ "$l" = "$a" ] || r="${a#*::}"
+  case "$r" in *::*) return 1 ;; esac
+  IFS=: read -r -a L <<< "$l"; IFS=: read -r -a R <<< "$r"
+  if [ "$l" = "$a" ]; then [ "${#L[@]}" -eq 8 ] || return 1
+  else
+    i=$(( 8 - ${#L[@]} - ${#R[@]} )); [ "$i" -ge 1 ] || return 1
+    while [ "$i" -gt 0 ]; do L+=( 0 ); i=$((i - 1)); done
+  fi
+  for i in "${L[@]}" "${R[@]}"; do [[ "$i" =~ ^[0-9a-f]{1,4}$ ]] || return 1; printf -v i '%x' "0x$i"; out="$out:$i"; done
+  printf '%s' "${out#:}"
+}
 _airlock_is_host_address() {
-  local ip="${1,,}" a b
+  local ip="${1,,}" a b f; local -a v6
+  # Every spelling of an IPv6 address counts (0:0:...:1, ::ffff:127.0.0.1 in hex).
+  if [[ "$ip" == *:*:* ]] && f="$(_airlock_ip6_full "$ip")"; then
+    ip="$f"; IFS=: read -r -a v6 <<< "$f"
+    case "$f" in 0:0:0:0:0:ffff:*|0:0:0:0:0:0:*)
+      ip="$(( 0x${v6[6]} >> 8 )).$(( 0x${v6[6]} & 255 )).$(( 0x${v6[7]} >> 8 )).$(( 0x${v6[7]} & 255 ))" ;; esac
+  fi
   case "$ip" in
     *.*.*.*:*) ip="${ip%:*}" ;;              # IPv4:port
   esac
@@ -806,12 +826,11 @@ _airlock_is_host_address() {
     [ "$a" -eq 0 ] && return 0
     [ "$a" -eq 169 ] && [ "$b" -eq 254 ] && return 0
     [ "$a" -eq 10 ] && [ "$b" -eq 0 ] && [[ "$ip" == 10.0.2.* ]] && return 0
-  else
-    case "$ip" in ::1|::|0:0:0:0:0:0:0:1) return 0 ;; esac
   fi
   # Anything configured on a host interface right now, either family.
   local have
-  have="$(ip -o addr show 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | tr 'A-F' 'a-f')"
+  have="$(ip -o addr show 2>/dev/null | awk '{print $4}' | cut -d/ -f1 \
+    | while IFS= read -r a; do _airlock_ip6_full "$a" || printf '%s' "$a"; echo; done)"
   [ -n "$have" ] && grep -qxF -- "$ip" <<< "$have"
 }
 
@@ -1927,7 +1946,8 @@ if [ -f "$PROJ_CFG" ]; then
           # a box that looks configured and silently has no access is the worse outcome.
           if ! [[ "$_dom" =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*$ ]] \
              && ! [[ "$_dom" =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}(:[0-9]{1,5})?$ ]] \
-             && ! { [[ "$_dom" == *:* ]] && [[ "$_dom" =~ ^[0-9a-fA-F:]+$ ]]; }; then
+             && ! { [[ "$_dom" == *:* ]] && [[ "$_dom" =~ ^[0-9a-fA-F:]+$ ]]; } \
+             || [[ "$_dom" =~ ^[0-9.:]+$ && ".$_dom" =~ \.0[0-9] ]]; then   # 010.0.2.2: octal to some, decimal to others
             echo "claude-airlock: .airlock/config: 'egress = $(_airlock_show "$_dom")' is not a valid" >&2
             echo "  hostname, IPv4, IPv4:port, or IPv6 literal. Fix the entry — it can never be" >&2
             echo "  granted, and starting without it would leave this box looking configured" >&2
@@ -2806,10 +2826,11 @@ if ! _rwhy="$(_airlock_protected_check "$_ws_real" 2>&1)"; then
   echo "claude-airlock: the workspace $(_airlock_show "$WORKSPACE"): $(_airlock_show "$_rwhy"); not launching" >&2
   exit 1
 fi
-# An empty directory, kept in the host-only STATE_DIR (never mounted into a box), to mount
-# read-only over the image's managed-settings.d below. Emptied each launch.
-mkdir -p "$STATE_DIR/managed-settings.d"
-find "$STATE_DIR/managed-settings.d" -mindepth 1 -delete
+# An empty directory, in the host-only BOX_CFG, to mount read-only over the image's
+# managed-settings.d below.
+# Of this session alone: another launch of the project must not empty a running box's.
+_msdir="$BOX_CFG/managed-settings.d"
+mkdir -p "$_msdir"
 # Host-side managed settings for the box (config or environment only): JSON files root owns and
 # only root may change (the account running the box cannot loosen its own box). They become one
 # drop-in here, which the box sees under /etc/claude-code/managed-settings.d. A file that fails
@@ -2820,17 +2841,17 @@ find "$STATE_DIR/managed-settings.d" -mindepth 1 -delete
 _managed_file() {  # _managed_file <variable> <path>: its real path, or a message and failure
   local r
   r="$(readlink -e "$2" 2>/dev/null)" || { echo "claude-airlock: $1 '$2' does not exist; not launching" >&2; return 1; }
-  if [ ! -f "$r" ] || [ "$(stat -c %u "$r")" != 0 ] || (( 8#$(stat -c %a "$r") & 8#022 )); then
-    echo "claude-airlock: $1 '$r' must be a file root owns and only root may write; not launching" >&2; return 1
+  if [ ! -f "$r" ] || [ "$(stat -c %u "$r")" != 0 ] || (( 8#$(stat -c %a "$r") & 8#022 )) || ! _airlock_root_tree "$r"; then
+    echo "claude-airlock: $1 '$r' must be a file root owns and only root may write, in a tree of such directories; not launching" >&2; return 1
   fi
   printf '%s\n' "$r"
 }
 if [ -n "${AIRLOCK_MANAGED_SETTINGS:-}" ]; then
   _msr="$(_managed_file AIRLOCK_MANAGED_SETTINGS "$AIRLOCK_MANAGED_SETTINGS")" || exit 1
-  if ! command -v jq >/dev/null 2>&1 || ! jq -e 'type == "object"' "$_msr" >/dev/null 2>&1; then
+  if ! command -v jq >/dev/null 2>&1 || ! jq -es 'length == 1 and (.[0] | type == "object")' "$_msr" >/dev/null 2>&1; then
     echo "claude-airlock: AIRLOCK_MANAGED_SETTINGS '$_msr' is not a JSON object (or jq is missing); not launching" >&2; exit 1
   fi
-  cp "$_msr" "$STATE_DIR/managed-settings.d/50-host.json"
+  cp "$_msr" "$_msdir/50-host.json"
 fi
 if [ -n "${AIRLOCK_AUTO_MODE_ENVIRONMENT:-}" ]; then
   _aer="$(_managed_file AIRLOCK_AUTO_MODE_ENVIRONMENT "$AIRLOCK_AUTO_MODE_ENVIRONMENT")" || exit 1
@@ -2839,9 +2860,9 @@ if [ -n "${AIRLOCK_AUTO_MODE_ENVIRONMENT:-}" ]; then
       and all(.[]; type == "string" and test("[^ ]") and (test("[[:cntrl:]]") | not)))' "$_aer" >/dev/null 2>&1; then
     echo "claude-airlock: AIRLOCK_AUTO_MODE_ENVIRONMENT '$_aer' is not a JSON list of one-line strings (or jq is missing); not launching" >&2; exit 1
   fi
-  _msd="$STATE_DIR/managed-settings.d/50-host.json"
+  _msd="$_msdir/50-host.json"
   if ! _msj="$(if [ -f "$_msd" ]; then cat "$_msd"; else echo '{}'; fi | jq --slurpfile site "$_aer" \
-      '.autoMode.environment = ((.autoMode.environment // ["$defaults"]) + ($site[0] - ["$defaults"]))' 2>/dev/null)"; then
+      '.autoMode.environment = ((if .autoMode.environment == null then ["$defaults"] else .autoMode.environment end) + ($site[0] - ["$defaults"]))' 2>/dev/null)"; then
     echo "claude-airlock: AIRLOCK_AUTO_MODE_ENVIRONMENT '$_aer' could not be added to the managed settings (autoMode.environment there must be a list); not launching" >&2; exit 1
   fi
   rm -f "$_msd" && printf '%s\n' "$_msj" > "$_msd" || exit 1
@@ -2899,7 +2920,7 @@ args=(
   # Drop-ins in managed-settings.d outrank that file, and an image could ship some: cover
   # the directory with an empty read-only one. (An empty bind, not a tmpfs: podman copies
   # the image's files into a tmpfs by default.)
-  -v "$STATE_DIR/managed-settings.d:/etc/claude-code/managed-settings.d:ro"
+  -v "$_msdir:/etc/claude-code/managed-settings.d:ro"
   # This project's MCP servers (airlock mcp-servers), composed above: exclusive, read-only.
   -v "$_mcp_file:/etc/claude-code/managed-mcp.json:ro"
   --env-file "$ENV_FILE"                         # OAuth token + secrets (0600, off the process table)
@@ -2938,6 +2959,9 @@ else
 fi
 
 if [ "$AIRLOCK_ENGINE" = podman ]; then
+  # podman copies the host's http_proxy variables into a container by default: a proxy URL can
+  # hold a password, and it would steer a box away from the posture chosen for it.
+  args+=( --http-proxy=false )
   # Rootless podman puts the box in a user namespace. By DEFAULT it maps the host user
   # to container root, and container uid 1000 (`dev`) to a subuid — so every bind-mounted
   # file would appear root-owned and `dev` could not write its own workspace. keep-id

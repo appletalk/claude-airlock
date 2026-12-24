@@ -296,13 +296,18 @@ _box_settings() { cat "$(state_dir "$1")/dot-claude/settings.json" 2>/dev/null; 
 
 # Drop-ins in managed-settings.d outrank the file; an empty read-only directory covers them.
 @test "the launcher covers managed-settings.d with an empty read-only directory" {
-  p="$(mkproj)"; sd="$(state_dir "$p")"; mkdir -p "$sd/managed-settings.d"
-  touch "$sd/managed-settings.d/stale.json"              # emptied at launch
+  p="$(mkproj)"; sd="$(state_dir "$p")"
+  mv "$STUBBIN/$ENGINE" "$STUBBIN/$ENGINE.real"
+  cat > "$STUBBIN/$ENGINE" <<STUB
+#!/usr/bin/env bash
+for a in "\$@"; do case "\$a" in *:/etc/claude-code/managed-settings.d:ro) ls -A "\${a%%:*}" | wc -l > "$BATS_TEST_TMPDIR/n" ;; esac; done
+exec "$STUBBIN/$ENGINE.real" "\$@"
+STUB
+  chmod +x "$STUBBIN/$ENGINE"
   _launch "$p"
-  engine_args | grep -qx -- "$sd/managed-settings.d:/etc/claude-code/managed-settings.d:ro" \
+  engine_args | grep -q -- "^$sd/box-config\.[^/]*/managed-settings.d:/etc/claude-code/managed-settings.d:ro$" \
     || { echo "mount missing: $(engine_args | grep -n managed || true)"; false; }
-  [ -d "$sd/managed-settings.d" ]
-  [ -z "$(ls -A "$sd/managed-settings.d")" ]
+  [ "$(cat "$BATS_TEST_TMPDIR/n")" = 0 ]
 }
 
 # Fallback: the engine command line (a box-written settings file can override it).
@@ -689,4 +694,18 @@ STUB
   out="$(_box_settings "$p")"
   [ "$(jq -r .env.CLAUDE_CODE_SCROLL_SPEED <<<"$out")" = "$(jq -r .env.CLAUDE_CODE_SCROLL_SPEED "$BATS_TEST_DIRNAME/../config/box-settings.json")" ]
   [ "$(jq -r .env.DISABLE_TELEMETRY <<<"$out")" = 1 ]
+}
+
+@test "a second launch leaves a running box's managed drop-ins alone (each session has its own directory)" {
+  p="$(mkproj two)"
+  _launch "$p"; a="$(engine_args | grep -- ':/etc/claude-code/managed-settings.d:ro$')"
+  : > "$ENGINE_ARGS_FILE"
+  _launch "$p"; b="$(engine_args | grep -- ':/etc/claude-code/managed-settings.d:ro$')"
+  [ -n "$a" ] && [ "$a" != "$b" ]
+}
+
+@test "podman does not copy the host's proxy variables into the box" {
+  [ "$ENGINE" = podman ] || skip "podman only"
+  p="$(mkproj)"; _launch "$p"
+  engine_args | grep -qx -- --http-proxy=false
 }

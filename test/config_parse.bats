@@ -194,7 +194,7 @@ EOF
 # approval does not survive either, and never prompted.
 
 @test "an egress entry for the host or the engine's host mapping aborts, unprompted" {
-  for e in 169.254.1.2:22 169.254.1.2 127.0.0.1:8080 10.0.2.2:80 ::1; do
+  for e in 169.254.1.2:22 169.254.1.2 127.0.0.1:8080 10.0.2.2:80 ::1 0:0:0:0:0:0:0:1 0::0:1 ::ffff:7f00:1 ::ffff:a00:202 ::7f00:1; do
     p="$(mkproj "host-$RANDOM")"; write_config "$p" "egress = $e"
     : > "$ENGINE_ARGS_FILE"
     run _launch "$p"
@@ -214,6 +214,17 @@ EOF
   [ "$status" -ne 0 ]
   [[ "$output" == *"THIS HOST"* ]]
   [ -z "$(invoked_engine)" ]
+}
+
+@test "an IPv4 address with a leading zero is no address (some tools read it as octal)" {
+  for e in 010.0.2.2 10.0.02.2:80 192.0.2.010; do
+    p="$(mkproj "oct-$RANDOM")"; write_config "$p" "egress = $e"
+    run _launch "$p"
+    [ "$status" -ne 0 ] || { echo "accepted $e"; false; }
+    [[ "$output" == *"is not a valid"* ]]
+  done
+  p="$(mkproj zero)"; write_config "$p" "egress = 192.0.2.0"
+  run _launch "$p"; [[ "$output" == *"Allow the sandbox to reach 192.0.2.0"* ]]
 }
 
 @test "a non-host IP:port grant still prompts as before" {
