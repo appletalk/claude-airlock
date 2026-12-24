@@ -811,10 +811,11 @@ _airlock_ip6_full() {   # IPv6 literal $1 as eight plain lowercase groups, or fa
 }
 _airlock_is_host_address() {
   local ip="${1,,}" a b f; local -a v6
+  case "$ip" in localhost|*.localhost|localhost.localdomain) return 0 ;; esac
   # Every spelling of an IPv6 address counts (0:0:...:1, ::ffff:127.0.0.1 in hex).
   if [[ "$ip" == *:*:* ]] && f="$(_airlock_ip6_full "$ip")"; then
     ip="$f"; IFS=: read -r -a v6 <<< "$f"
-    case "$f" in 0:0:0:0:0:ffff:*|0:0:0:0:0:0:*)
+    case "$f" in 0:0:0:0:0:ffff:*|0:0:0:0:0:0:*|0:0:0:0:ffff:0:*)
       ip="$(( 0x${v6[6]} >> 8 )).$(( 0x${v6[6]} & 255 )).$(( 0x${v6[7]} >> 8 )).$(( 0x${v6[7]} & 255 ))" ;; esac
   fi
   case "$ip" in
@@ -1914,6 +1915,11 @@ fi
 # file it can write, what the NEXT launch mounts and what the operator is asked. Entry
 # names are also restricted to portable path characters, so a literal `*` that survives
 # the split can never become a directory name either.
+# One that is there and can't be read is not one that asks for nothing.
+if [ -e "$WORKSPACE/.airlock" ] && { [ ! -x "$WORKSPACE/.airlock" ] || { [ -e "$PROJ_CFG" ] && [ ! -r "$PROJ_CFG" ]; }; }; then
+  echo "claude-airlock: can't read $PROJ_CFG (a box may have changed its permissions, or .airlock's); not launching" >&2
+  exit 1
+fi
 if [ -f "$PROJ_CFG" ]; then
   set -f
   while IFS= read -r _line || [ -n "$_line" ]; do
@@ -1946,8 +1952,9 @@ if [ -f "$PROJ_CFG" ]; then
           # a box that looks configured and silently has no access is the worse outcome.
           if ! [[ "$_dom" =~ ^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?(\.[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?)*$ ]] \
              && ! [[ "$_dom" =~ ^[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}(:[0-9]{1,5})?$ ]] \
-             && ! { [[ "$_dom" == *:* ]] && [[ "$_dom" =~ ^[0-9a-fA-F:]+$ ]]; } \
-             || [[ "$_dom" =~ ^[0-9.:]+$ && ".$_dom" =~ \.0[0-9] ]]; then   # 010.0.2.2: octal to some, decimal to others
+             && ! { [[ "$_dom" == *:* ]] && _airlock_ip6_full "$_dom" >/dev/null; } \
+             || { [[ ! "$_dom" =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}(:[0-9]+)?$ ]] && [[ "$_dom" =~ (^|\.)(0[xX][0-9a-fA-F]*|[0-9]+)$ ]]; } \
+             || [[ "$_dom" =~ ^[0-9.:]+$ && ".$_dom" =~ \.0[0-9] ]]; then   # 010.0.2.2, 127.1, 0x7f000001: read as other addresses by some tools
             echo "claude-airlock: .airlock/config: 'egress = $(_airlock_show "$_dom")' is not a valid" >&2
             echo "  hostname, IPv4, IPv4:port, or IPv6 literal. Fix the entry — it can never be" >&2
             echo "  granted, and starting without it would leave this box looking configured" >&2
@@ -3320,12 +3327,16 @@ _git_root_of() {   # the root holding canonical path $1, into _git_ri
   done
   return 1
 }
-_git_bound=(); _git_pins=()
+declare -A _git_want=() _git_src=(); _git_pins=()   # by the path the box sees: ro or rw, and the source
 # A path that isn't there: really gone, or hidden behind a directory a box closed (mode 000)?
 # The nearest directory that can be seen must let us look inside it.
 _git_really_gone() {
   local d="$1"
+  if [ "$(realpath -ms -- "$1")" != "$(realpath -m -- "$1")" ]; then
+    echo "$1 goes through a symlink, so it can't be checked" >&2; return 1
+  fi
   while d="$(dirname -- "$d")"; [ ! -e "$d" ] && [ "$d" != / ]; do :; done
+  [ -d "$d" ] || return 0   # below a plain file: nothing can be there
   [ -x "$d" ] || { echo "$d can't be searched, so $1 can't be checked (a box may have changed its permissions)" >&2; return 1; }
 }
 _git_dest_taken() {   # is something mounted at box path $1 already?
@@ -3352,15 +3363,40 @@ _git_bind() {
   if [ -f "$1" ] && [ "${id##*:}" != 1 ]; then echo "$1 has more than one hard link" >&2; return 1; fi
   local rc="${_git_roots_c[$_git_ri]}" rl="${_git_roots_l[$_git_ri]}" up
   d="$rl${1#"$rc"}"
-  for b in "${_git_bound[@]:-}"; do [ "$b" = "$d" ] && return 0; done
+  case "$1$d" in *:*) echo "$1 has a colon in its path, which can't be mounted" >&2; return 1 ;; esac
+  # Collected, and bound by _git_emit once every path is known: read-only wins over read-write
+  # for one path, whichever was asked for first.
+  if [ -n "${_git_want[$d]:-}" ]; then
+    [ "$2" = rw ] || _git_want[$d]=ro
+    return 0
+  fi
+  _git_want[$d]="$2" _git_src[$d]="$1"
   # Only a mount point can't be renamed: every directory between the root and this path is
   # bound onto itself, or the box could move it aside and put its own tree in its place.
   up="$(dirname -- "$1")"
-  if [ "$up" != "$rc" ] && ! _git_dest_taken "$rl${up#"$rc"}"; then _git_bind "$up" rw || return 1; fi
-  _git_bound+=("$d"); args+=( -v "$1:$d:$2" )
+  if [ "$up" != "$rc" ]; then _git_bind "$up" rw || return 1; fi
   # Re-checked right before the run (with the shares): a box on the same root could swap
   # this path for a symlink between here and the engine's own lookup.
   _git_pins+=( "$id $1" )
+}
+_git_emit() {   # the collected binds, parents first
+  local d p
+  while IFS= read -r d; do
+    [ -n "$d" ] || continue
+    # Something else is mounted there (an artifact dir's store): the box doesn't see this one.
+    if _git_dest_taken "$d"; then continue; fi
+    if [ "${_git_want[$d]}" = rw ]; then
+      # Never a writable mount inside a read-only one, nor inside an artifact dir's store: it
+      # would show the box the host's own directory there.
+      p="$d"
+      while p="$(dirname -- "$p")"; [ "$p" != / ]; do
+        case " ${_git_roots_l[*]} " in *" $p "*) break ;; esac
+        if [ "${_git_want[$p]:-}" = ro ]; then continue 2; fi
+        if [ -z "${_git_want[$p]:-}" ] || _git_dest_taken "$p"; then continue 2; fi
+      done
+    fi
+    args+=( -v "${_git_src[$d]}:$d:${_git_want[$d]}" )
+  done < <([ "${#_git_want[@]}" -eq 0 ] || printf '%s\n' "${!_git_want[@]}" | LC_ALL=C sort)
 }
 _git_readable_dir() { [ -d "$1" ] && [ -r "$1" ] && [ -x "$1" ] || { echo "$1 can't be read (a box may have changed its permissions)" >&2; return 1; }; }
 # Read one config file and nothing else: from /, so git discovers no repository (from inside
@@ -3378,10 +3414,16 @@ _git_cfg() {
 }
 # Hooks in directory $1 that are symlinks into a read-write root: their targets too.
 _git_guard_hook_links() {
-  local e t
+  local e t n
   _git_readable_dir "$1" || return 1
   for e in "$1"/*; do
     [ -L "$e" ] || continue
+    # One step only: a link (or a linked directory) on the way that lies in a read-write root
+    # could be pointed elsewhere by the box.
+    n="$(readlink -- "$e")"; case "$n" in /*) ;; *) n="$1/$n" ;; esac; n="$(realpath -ms -- "$n")"
+    if [ "$n" != "$(realpath -m -- "$n")" ] && _git_root_of "$n"; then
+      echo "$e reaches its hook through another symlink ($n), which the box could change" >&2; return 1
+    fi
     if ! t="$(realpath -e -- "$e" 2>/dev/null)"; then   # dangling: the box could create the target
       t="$(realpath -m -- "$e")"
       if _git_root_of "$t"; then echo "$e is a symlink to $t, which doesn't exist (the box could create it)" >&2; return 1; fi
@@ -3556,6 +3598,7 @@ if [ "$AIRLOCK_GIT_RO" = 1 ]; then
     fi
   done
   rm -f "$STATE_DIR/git-ro.err"
+  _git_emit
 fi
 
 # Broad read-only roots (host-set AIRLOCK_ROOTS) for cross-project inspection, under
@@ -3619,7 +3662,9 @@ if [ "$AIRLOCK_SHARE_HISTORY" = "1" ]; then
   # Refused, not deleted: a link here is either an attack, in which case you want to know,
   # or something you did on purpose, in which case it is not ours to remove.
   # A directory find can't list may still open by name (mode 0311), so that refuses too.
-  if ! _links="$(find "$HOST_PROJ" -type l 2>/dev/null)"; then
+  _looked=0   # tried again: a directory a live session removes meanwhile fails find too
+  for _ in 1 2 3; do if _links="$(find "$HOST_PROJ" -type l 2>/dev/null)"; then _looked=1; break; fi; sleep 0.2; done
+  if [ "$_looked" = 0 ]; then
     echo "claude-airlock: refusing to start: can't look through all of the shared session directory" >&2
     echo "  $HOST_PROJ" >&2
     echo "  A box may have changed the permissions of a directory in it. Inspect it, restore them," >&2

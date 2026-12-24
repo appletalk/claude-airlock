@@ -338,8 +338,9 @@ In the workspace and every `share_rw`, these are read-only:
 How it holds:
 
 - Each git directory, and every directory between the shared root and a bound path, is bound
-  onto itself, so it cannot be renamed away and replaced. (Inside the box, moving a file
-  between such a directory and another is then a copy, not a rename.)
+  onto itself, so it cannot be renamed away and replaced. (Inside the box,
+  `git mv` between such a directory and another then fails; use `mv` and `git add`, or do
+  it on the host.)
 - Each bound path is pinned by device and inode and checked again right before the engine
   starts, so one swapped for a link or another directory while a secret prompt waited
   stops the launch.

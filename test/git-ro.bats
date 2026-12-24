@@ -481,3 +481,65 @@ commit_init() { git -C "$1" -c user.name=t -c user.email=t@t commit -q --allow-e
   [ "$(invoked_engine)" = "$ENGINE" ]
   no_dup_dest
 }
+
+# Read-only wins over read-write for one path, whichever came first; no rw mount inside an ro one.
+@test "a hooks directory stays read-only when something inside it is bound first" {
+  p="$(mkproj between)"; mkrepo "$p"; mkdir -p "$p/.githooks"; : > "$p/.githooks/pre-commit"; ln -s pre-commit "$p/.githooks/pre-push"
+  git -C "$p" config core.hooksPath .githooks
+  _launch "$p" >/dev/null 2>&1
+  bound "$p/.githooks" ro; ! bound "$p/.githooks" rw || false; no_dup_dest
+
+  q="$(mkproj below)"; mkrepo "$q"; mkdir -p "$q/.git/hooks/lib"; : > "$q/.git/hooks/lib/pc"; ln -s lib/pc "$q/.git/hooks/pre-commit"
+  : > "$ENGINE_ARGS_FILE"; _launch "$q" >/dev/null 2>&1
+  bound "$q/.git/hooks" ro; ! bound "$q/.git/hooks/lib" rw || false; no_dup_dest
+
+  r="$(mkproj inc)"; mkrepo "$r"; mkdir -p "$r/.githooks"; printf '[user]\n\tname = x\n' > "$r/.githooks/extra"
+  git -C "$r" config include.path ../.githooks/extra; git -C "$r" config core.hooksPath .githooks
+  : > "$ENGINE_ARGS_FILE"; _launch "$r" >/dev/null 2>&1
+  bound "$r/.githooks" ro; ! bound "$r/.githooks" rw || false; no_dup_dest
+
+  s="$(mkproj sub)"; mkrepo "$s"; commit_init "$s"; mkdir -p "$s/tools"; : > "$s/tools/pre-commit"
+  git -C "$s" worktree add -q "$s/tools/wt"; git -C "$s" config core.hooksPath tools
+  : > "$ENGINE_ARGS_FILE"; _launch "$s" >/dev/null 2>&1
+  bound "$s/tools" ro; ! engine_args | grep -q -- "^$s/tools[^:]*:$s/tools[^:]*:rw$" || false; no_dup_dest
+}
+
+@test "a hook reached through a second symlink in the repo refuses (the box could point it elsewhere)" {
+  p="$(mkproj twostep)"; mkrepo "$p"; mkdir -p "$p/scripts" "$p/real"; : > "$p/real/r"
+  ln -s ../real/r "$p/scripts/pc"; ln -s ../../scripts/pc "$p/.git/hooks/post-commit"
+  run _launch "$p"
+  [ "$status" -eq 1 ]; [[ "$output" == *"through another symlink"* ]]; [ -z "$(invoked_engine)" ]
+}
+
+@test "a directory above an artifact dir on the way to a hooksPath is a mount point too" {
+  p="$(mkproj above)"; mkrepo "$p"; write_config "$p" "artifact_dirs = web/node_modules"; mkdir -p "$p/web/node_modules/h"
+  git -C "$p" config core.hooksPath web/node_modules/h
+  _launch "$p" >/dev/null 2>&1
+  bound "$p/web" rw; bound "$p/web/node_modules/h" ro; no_dup_dest
+}
+
+@test "a worktree checkout below a plain file or gone is skipped; one behind a symlink refuses" {
+  p="$(mkproj wtodd)"; mkrepo "$p"; commit_init "$p"; git -C "$p" worktree add -q "$p/wt/one"
+  rm -r "$p/wt"; : > "$p/wt"
+  _launch "$p" >/dev/null 2>&1; [ "$(invoked_engine)" = "$ENGINE" ]
+  rm "$p/wt"; mkdir "$p/closed"; ln -s closed "$p/wt"; : > "$ENGINE_ARGS_FILE"; rm -rf "$p/closed/one"
+  run _launch "$p"; [ "$status" -eq 1 ]; [ -z "$(invoked_engine)" ]
+}
+
+@test "a guarded path inside an artifact dir never brings the host's own directory in, writable" {
+  p="$(mkproj shadow)"; mkrepo "$p"; mkdir -p "$p/node_modules/tool"; : > "$p/node_modules/tool/package.json"
+  ln -s ../../node_modules/tool/package.json "$p/.git/hooks/pre-commit"
+  _launch "$p" >/dev/null 2>&1
+  [ "$(invoked_engine)" = "$ENGINE" ]
+  ! engine_args | grep -qE -- "^$p/node_modules(/[^:]*)?:[^:]*:rw$" || false
+  bound "$p/node_modules/tool/package.json" ro
+}
+
+@test "a repo in one share_rw can't be reached through a planted gitdir in another" {
+  p="$(mkproj planted)"; mkrepo "$p"; mkrepo "$SHARE_BASE/lib"; : > "$SHARE_BASE/lib/.git/hooks/pre-commit"
+  write_config "$p" "share_rw = lib"; approve "$p" lib -rw
+  g="$p/.git/modules/evil"; mkdir -p "$g/hooks"; cp "$p/.git/config" "$g/config"; cp "$p/.git/HEAD" "$g/HEAD"
+  ln -s "$SHARE_BASE/lib/.git/hooks/pre-commit" "$g/hooks/x"
+  _launch "$p" >/dev/null 2>&1
+  bound "$SHARE_BASE/lib/.git/hooks" ro; ! bound "$SHARE_BASE/lib/.git/hooks" rw || false; no_dup_dest
+}

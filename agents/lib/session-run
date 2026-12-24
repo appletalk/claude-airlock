@@ -65,8 +65,8 @@ if [ "$name" = main ] && [ ! -e "$marker" ] && [ ! -L "$marker" ]; then
         id="$(newest_conv unnamed)"
         [ -n "$id" ] && save_id "$id"
     fi
-    # The box writes in this directory: noclobber creates with O_EXCL, which never follows a link.
-    mkdir -p "$convs" && ( set -C; : > "$marker" ) 2>/dev/null \
+    # The box writes in this directory: mkdir never follows or opens what is there already.
+    mkdir -p "$convs" && mkdir -- "$marker" 2>/dev/null \
         || echo "session-run: could not create $marker" >&2
 fi
 # The previous run of this session (its recorded cgroup) must be gone before this one starts.

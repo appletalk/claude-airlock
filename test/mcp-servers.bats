@@ -87,7 +87,7 @@ claude_argv() { engine_args | sed -n '/^claude$/,$p' | sed '1d'; }
 
 @test "the Playwright image adds its MCP to the managed config, and an old ~/.claude.json entry goes" {
   p="$(mkproj)"; write_config "$p" "image = claude-airlock:playwright"
-  sd="$(state_dir "$p")"; mkdir -p "$sd"
+  sd="$(state_dir "$p")"; mkdir -p "$sd"; echo claude-airlock:playwright > "$sd/approved-images"
   printf '%s\n' '{"mcpServers":{"playwright":{"command":"x"},"boxadded":{"command":"y"}}}' > "$sd/claude.json"
   f="$BATS_TEST_TMPDIR/m.json"; printf '%s\n' '{"mcpServers":{"hub":{"type":"http","url":"https://h.example.org"}}}' > "$f"
   _launch "$p" mcp-servers set "$f"

@@ -305,7 +305,7 @@ stop() { PATH="$T/sb:$PATH" run "$S" "$@"; }
     session proj.main; a="$(idof proj.main)"
     mkdir -p "$(convs proj)"; : > "$(convs proj)/$a.jsonl"; touch -d '1 hour ago' "$(convs proj)/$a.jsonl"
     : > "$(convs proj)/88888888-8888-4888-8888-888888888888.jsonl"
-    rm -f "$(convs proj)/.agent-session-adopted"
+    rm -rf "$(convs proj)/.agent-session-adopted"
     session proj.main
     [ "$(calls)" = "--name proj.main --resume $a" ]
 }

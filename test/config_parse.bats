@@ -194,7 +194,7 @@ EOF
 # approval does not survive either, and never prompted.
 
 @test "an egress entry for the host or the engine's host mapping aborts, unprompted" {
-  for e in 169.254.1.2:22 169.254.1.2 127.0.0.1:8080 10.0.2.2:80 ::1 0:0:0:0:0:0:0:1 0::0:1 ::ffff:7f00:1 ::ffff:a00:202 ::7f00:1; do
+  for e in 169.254.1.2:22 169.254.1.2 127.0.0.1:8080 10.0.2.2:80 ::1 0:0:0:0:0:0:0:1 0::0:1 localhost a.localhost ::ffff:0:7f00:1 ::ffff:7f00:1 ::ffff:a00:202 ::7f00:1; do
     p="$(mkproj "host-$RANDOM")"; write_config "$p" "egress = $e"
     : > "$ENGINE_ARGS_FILE"
     run _launch "$p"
@@ -216,8 +216,8 @@ EOF
   [ -z "$(invoked_engine)" ]
 }
 
-@test "an IPv4 address with a leading zero is no address (some tools read it as octal)" {
-  for e in 010.0.2.2 10.0.02.2:80 192.0.2.010; do
+@test "numbers some tools read as another address are no address" {
+  for e in 010.0.2.2 10.0.02.2:80 192.0.2.010 127.1 2130706433 0x7f.0.0.1 0x7f000001 example.0x1 1::2::3 1:2; do
     p="$(mkproj "oct-$RANDOM")"; write_config "$p" "egress = $e"
     run _launch "$p"
     [ "$status" -ne 0 ] || { echo "accepted $e"; false; }
@@ -276,4 +276,12 @@ EOF
     [[ "$output" == *"config"* ]] || { echo "no message for: $l" | cat -v; return 1; }
     [[ "$output" != *$'\e'* ]] || { echo "raw escape from: $l" | cat -v; return 1; }
   done
+}
+
+@test "a config that is there but can't be read refuses the launch, with a reason" {
+  p="$(mkproj)"; write_config "$p" "egress = example.com"
+  chmod 000 "$p/.airlock"; run _launch "$p"; chmod 755 "$p/.airlock"
+  [ "$status" -eq 1 ]; [[ "$output" == *"can't read"* ]]; [ -z "$(invoked_engine)" ]
+  chmod 000 "$p/.airlock/config"; run _launch "$p"; chmod 644 "$p/.airlock/config"
+  [ "$status" -eq 1 ]; [[ "$output" == *"can't read"* ]]; [ -z "$(invoked_engine)" ]
 }

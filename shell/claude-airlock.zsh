@@ -77,7 +77,13 @@ claude() {
   if [[ -d "$histproj" ]]; then
     # A directory find can't list may still open by name (mode 0311): not looked into is not
     # the same as empty, so that refuses too.
-    if ! links="$(find "$histproj" -type l 2>/dev/null)"; then
+    # Tried again: a directory a live session removes meanwhile fails find too.
+    local looked=0 try
+    for try in 1 2 3; do
+      if links="$(find "$histproj" -type l 2>/dev/null)"; then looked=1; break; fi
+      sleep 0.2
+    done
+    if (( ! looked )); then
       print -u2 "claude: refusing to start: can't look through all of the shared session directory"
       print -u2 "  $histproj"
       print -u2 "  A box may have changed the permissions of a directory in it. Inspect it, restore"
