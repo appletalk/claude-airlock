@@ -312,7 +312,20 @@ rec() { : > "$ENGINE_ARGS_FILE"; printf 'AIRLOCK_REQUIRE_RECORD=%q\n' "$1" > "$B
 
 @test "recording required for which projects: this one, one above it, all; not a neighbour; a relative path reads as all" {
   for v in "$P" "$P/" "$(dirname "$P")" "/nowhere:$P" all relative; do rec "$v"; [ "$status" -ne 0 ] || { echo "launched: $v"; return 1; }; done
-  for v in "" "$P-other" "${P%?}" "/nowhere"; do rec "$v"; launched || { echo "refused: $v: $output"; return 1; }; done
+  # a path that isn't there may be a typo or another separator: never quietly unrecorded
+  for v in /nowhere "/nowhere $P" "$P,/nowhere" "$P " "$P"$'\n'/tmp "$P/below"; do
+    [ "$v" != "$P/below" ] || mkdir -p "$P/below"
+    rec "$v"; [ "$status" -ne 0 ] || { echo "launched: $v"; return 1; }
+  done
+  mkdir -p "$P-other"
+  for v in "" "$P-other" "$P-other:" ":$P-other"; do rec "$v"; launched || { echo "refused: $v: $output"; return 1; }; done
+}
+
+@test "airlock egress show says whether recording is required, and met" {
+  show() { printf 'AIRLOCK_REQUIRE_RECORD=%q\n' "$1" > "$BATS_TEST_TMPDIR/config"; TEST_AIRLOCK_CONFIG="$BATS_TEST_TMPDIR/config" run _launch "$P" egress show; }
+  show "$P"; [[ "$output" == *"recording required (AIRLOCK_REQUIRE_RECORD) and the listener doesn't record: launches are refused"* ]]
+  clients '# record: on\n'; show "$P"; [[ "$output" == *"recording required (AIRLOCK_REQUIRE_RECORD): met"* ]]
+  show ""; [[ "$output" != *"recording required"* ]]
 }
 
 @test "recording required: a posture that isn't a proxy, or another granted socket beside it, refuses" {

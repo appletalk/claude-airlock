@@ -236,6 +236,7 @@ CA that failed to publish. The proxy side has its own check (airlock-envoy's
 project's boxes actually use.
 
 To let a project start only where its requests to the model are recorded, name it in
-`AIRLOCK_REQUIRE_RECORD`: absolute paths separated by colons (each covers what is below it), or
-`all`. A launch is refused unless the box goes out through a listener whose client manifest says
+`AIRLOCK_REQUIRE_RECORD`: absolute paths separated by colons (each covers what is below it, and
+a workspace above it), or `all`. A path that doesn't exist is read as `all`, with a message, so a
+typo can't leave a project unrecorded. `airlock egress show` says whether it is required and met. A launch is refused unless the box goes out through a listener whose client manifest says
 `# record: on` (airlock-envoy's `record`), and has no other granted socket.

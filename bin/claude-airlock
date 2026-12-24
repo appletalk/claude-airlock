@@ -122,21 +122,25 @@ for _ri in "${AIRLOCK_REQUIRE_INTERCEPT:-}" "$_AIRLOCK_REQUIRE_INTERCEPT_ENV"; d
 done
 
 # Projects whose boxes may only start on a listener that records what they ask the model
-# (airlock-envoy's `record`): absolute paths separated by colons, each with everything below it,
-# or `all`. Config or environment; the two add up.
+# (airlock-envoy's `record`): absolute paths separated by colons, each with everything below it
+# (a workspace above one contains it, and counts too), or `all`. A path that isn't there is read
+# as `all`: a typo or another separator must not leave a project unrecorded. Config or environment; the two add up.
 _AIRLOCK_RECORD_FOR="${AIRLOCK_REQUIRE_RECORD:-}:$_AIRLOCK_REQUIRE_RECORD_ENV"
 _airlock_record_required() {   # for the workspace at real path $1
-  local p r; local -a ps
-  IFS=: read -r -a ps <<< "$_AIRLOCK_RECORD_FOR"
-  for p in "${ps[@]}"; do
+  local p r
+  while IFS= read -r -d : p; do
     case "$p" in
       '') continue ;;
       all) return 0 ;;
-      /*) r="$(readlink -f -- "$p" 2>/dev/null)" || r="$p"
-          case "$1/" in "${r%/}"/*) return 0 ;; esac ;;
-      *) echo "claude-airlock: AIRLOCK_REQUIRE_RECORD: '$(printf %q "$p")' is not an absolute path or 'all'; read as all" >&2; return 0 ;;
+      /*) if r="$(readlink -e -- "$p" 2>/dev/null)"; then
+            case "$1/" in "${r%/}"/*) return 0 ;; esac
+            case "${r%/}/" in "${1%/}"/*) return 0 ;; esac
+          else
+            echo "claude-airlock: AIRLOCK_REQUIRE_RECORD: $(printf %q "$p") doesn't exist (separate paths with colons); read as all" >&2; return 0
+          fi ;;
+      *) echo "claude-airlock: AIRLOCK_REQUIRE_RECORD: $(printf %q "$p") is not an absolute path or 'all'; read as all" >&2; return 0 ;;
     esac
-  done
+  done < <(printf '%s:' "$_AIRLOCK_RECORD_FOR")
   return 1
 }
 
@@ -1480,6 +1484,11 @@ if [ "${1:-}" = "egress" ]; then
       if [ "$_REQUIRE_INTERCEPT" = 1 ] && ! _egress_is_proxy "$_egmode"; then
         echo "  interception required (AIRLOCK_REQUIRE_INTERCEPT) and the posture is not a proxy: launches are refused"
       fi
+      _egrec=0
+      if _airlock_record_required "$(readlink -f -- "$WORKSPACE" 2>/dev/null || printf '%s' "$WORKSPACE")"; then _egrec=1; fi
+      if [ "$_egrec" = 1 ] && ! _egress_is_proxy "$_egmode"; then
+        echo "  recording required (AIRLOCK_REQUIRE_RECORD) and the posture is not a proxy: launches are refused"
+      fi
       if ! _egress_posture_valid "$_egmode"; then
         echo "  posture: '$_egmode' is not minimal, dev, proxy or a group list; launches are REFUSED"
         echo "  (fix AIRLOCK_EGRESS_MODE in $CONFIG_FILE, or set one: airlock egress minimal | dev | proxy SOCKET)"
@@ -1514,6 +1523,10 @@ if [ "${1:-}" = "egress" ]; then
             echo "  interception required (AIRLOCK_REQUIRE_INTERCEPT) and no usable CA: launches are refused"
           elif [ "$_REQUIRE_INTERCEPT" = 1 ]; then
             echo "  interception required (AIRLOCK_REQUIRE_INTERCEPT): met"
+          fi
+          if [ "$_egrec" = 1 ]; then
+            if _airlock_client_manifest "$_egp" 2>/dev/null && [ "$_PROXY_RECORDS" = 1 ]; then echo "  recording required (AIRLOCK_REQUIRE_RECORD): met"
+            else echo "  recording required (AIRLOCK_REQUIRE_RECORD) and the listener doesn't record: launches are refused"; fi
           fi
         fi
         if [ -s "$_egdir/sockets" ] && grep -qvxF "$_egp" "$_egdir/sockets"; then
@@ -3370,7 +3383,7 @@ _git_root_of() {   # the root holding canonical path $1, into _git_ri
   done
   return 1
 }
-declare -A _git_want=() _git_src=(); _git_pins=()   # by the path the box sees: ro or rw, and the source
+declare -A _git_want=() _git_src=() _git_taken=(); _git_pins=()   # by the path the box sees: ro or rw, and the source
 # A path that isn't there: really gone, or hidden behind a directory a box closed (mode 000)?
 # The nearest directory that can be seen must let us look inside it.
 _git_really_gone() {
@@ -3382,10 +3395,21 @@ _git_really_gone() {
   [ -d "$d" ] || return 0   # below a plain file: nothing can be there
   [ -x "$d" ] || { echo "$d can't be searched, so $1 can't be checked (a box may have changed its permissions)" >&2; return 1; }
 }
-_git_dest_taken() {   # is something mounted at box path $1 already?
-  local a
-  for a in "${args[@]}"; do case "$a" in *":$1"|*":$1:"*|*"destination=$1"|*"destination=$1,"*|*"dst=$1"|*"dst=$1,"*|*"target=$1"|*"target=$1,"*) return 0 ;; esac; done
-  return 1
+# The box paths something is mounted at before the git binds, into _git_taken. Once, before
+# _git_emit adds its own: its parents are not somebody else's mounts.
+_git_note_taken() {
+  local a f; local -a fs
+  _git_taken=()
+  for a in "${args[@]}"; do
+    case "$a" in
+      *destination=/*|*dst=/*|*target=/*)
+        IFS=, read -r -a fs <<< "$a"
+        for f in "${fs[@]}"; do case "$f" in destination=/*|dst=/*|target=/*) _git_taken[${f#*=}]=1 ;; esac; done ;;
+      *:/*)
+        IFS=: read -r -a fs <<< "${a#*:}"
+        for f in "${fs[@]}"; do case "$f" in /*) _git_taken[$f]=1 ;; esac; done ;;
+    esac
+  done
 }
 # Identity a git bind is pinned to: device and inode, and for a file its link count too (a
 # second name would stay writable). Not for a directory, whose count is its subdirectories
@@ -3406,6 +3430,7 @@ _git_bind() {
   if [ -f "$1" ] && [ "${id##*:}" != 1 ]; then echo "$1 has more than one hard link" >&2; return 1; fi
   local rc="${_git_roots_c[$_git_ri]}" rl="${_git_roots_l[$_git_ri]}" up
   d="$rl${1#"$rc"}"
+  case "$1$d" in *$'\n'*) echo "$(printf %q "$1") has a line break in its path, which can't be mounted" >&2; return 1 ;; esac
   case "$1$d" in *:*) echo "$1 has a colon in its path, which can't be mounted" >&2; return 1 ;; esac
   # Collected, and bound by _git_emit once every path is known: read-only wins over read-write
   # for one path, whichever was asked for first.
@@ -3424,18 +3449,22 @@ _git_bind() {
 }
 _git_emit() {   # the collected binds, parents first
   local d p
+  _git_note_taken
   while IFS= read -r d; do
     [ -n "$d" ] || continue
     # Something else is mounted there (an artifact dir's store): the box doesn't see this one.
-    if _git_dest_taken "$d"; then continue; fi
+    if [ -n "${_git_taken[$d]:-}" ]; then continue; fi
     if [ "${_git_want[$d]}" = rw ]; then
       # Never a writable mount inside a read-only one, nor inside an artifact dir's store: it
       # would show the box the host's own directory there.
       p="$d"
       while p="$(dirname -- "$p")"; [ "$p" != / ]; do
-        case " ${_git_roots_l[*]} " in *" $p "*) break ;; esac
+        # As far as the mount this path is in: the workspace, or a share with a mount of its own
+        # (one inside the workspace has none, and what is above it counts).
+        if [ "$p" = "${_git_roots_l[0]}" ]; then break; fi
+        if [ -n "${_git_taken[$p]:-}" ]; then case " ${_git_roots_l[*]} " in *" $p "*) break ;; esac; fi
         if [ "${_git_want[$p]:-}" = ro ]; then continue 2; fi
-        if [ -z "${_git_want[$p]:-}" ] || _git_dest_taken "$p"; then continue 2; fi
+        if [ -n "${_git_taken[$p]:-}" ]; then continue 2; fi
       done
     fi
     args+=( -v "${_git_src[$d]}:$d:${_git_want[$d]}" )

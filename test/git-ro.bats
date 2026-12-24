@@ -535,6 +535,22 @@ commit_init() { git -C "$1" -c user.name=t -c user.email=t@t commit -q --allow-e
   bound "$p/node_modules/tool/package.json" ro
 }
 
+@test "a share_rw inside a read-only hooks directory of the workspace brings no writable mount into it" {
+  p="$(mkproj inner)"; mkrepo "$p"; mkdir -p "$p/tools/sub"; git -C "$p" config core.hooksPath tools
+  mkrepo "$p/tools/sub"; mkdir -p "$p/tools/sub/h/x"; git -C "$p/tools/sub" config core.hooksPath h/x
+  printf 'share_rw = %s\n' "$p/tools/sub" > "$BATS_TEST_TMPDIR/cfg"; write_config "$p" "share_rw = $p/tools/sub"; approve "$p" "$p/tools/sub" -rw
+  _launch "$p" >/dev/null 2>&1
+  [ "$(invoked_engine)" = "$ENGINE" ]
+  bound "$p/tools" ro
+  ! engine_args | grep -qE -- "^$p/tools/sub/[^:]*:[^:]*:rw$" || false; no_dup_dest
+}
+
+@test "a git path with a line break in its name refuses, and says which" {
+  p="$(mkproj nl)"; mkrepo "$p"; commit_init "$p"; git -C "$p" worktree add -q "$p/wt/one"
+  mv "$p/.git/worktrees/one" "$p/.git/worktrees/"$'o\nk'
+  run _launch "$p"; [ "$status" -eq 1 ]; [ -z "$(invoked_engine)" ]; [[ "$output" == *"line break"* ]]
+}
+
 @test "a repo in one share_rw can't be reached through a planted gitdir in another" {
   p="$(mkproj planted)"; mkrepo "$p"; mkrepo "$SHARE_BASE/lib"; : > "$SHARE_BASE/lib/.git/hooks/pre-commit"
   write_config "$p" "share_rw = lib"; approve "$p" lib -rw
