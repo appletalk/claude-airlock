@@ -432,3 +432,17 @@ assert_proxy_box() {
     launched || { echo "'$m' refused"; false; }
   done
 }
+
+@test "a posture file that is there but empty, or can't be read, refuses the launch (never the default)" {
+  p="$(mkproj emptymode)"; mkdir -p "$(state_dir "$p")"; f="$(state_dir "$p")/egress-mode"
+  for m in 644 000; do
+    : > "$f"; chmod "$m" "$f"
+    TEST_EGRESS_MODE=proxy TEST_EGRESS_PROXY="$S" run _launch "$p"; chmod 644 "$f"
+    [ "$status" -eq 1 ]
+    [[ "$output" == *"egress-mode file"* ]]
+    [ -z "$(invoked_engine)" ]
+  done
+  rm "$f"; ln -s "$BATS_TEST_TMPDIR/nowhere" "$f"      # dangling
+  TEST_EGRESS_MODE=proxy TEST_EGRESS_PROXY="$S" run _launch "$p"
+  [ "$status" -eq 1 ]; [ -z "$(invoked_engine)" ]
+}

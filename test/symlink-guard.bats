@@ -92,3 +92,35 @@ _host_claude() {
   _host_claude "$p"
   [ "$(grep -c HOST-CLAUDE-RAN "$BATS_TEST_TMPDIR/ran")" -eq 2 ]
 }
+
+# Mode 0311: a directory that can't be listed still opens a file by name.
+@test "a directory in the shared dir that can't be listed refuses the launch, with a reason" {
+  p="$(mkproj closed)"; d="$(histproj "$p")"; plant "$d"; chmod 0311 "$d/memory"
+  run _launch "$p"; chmod 0755 "$d/memory"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"can't look through"* ]]
+  [ -z "$(invoked_engine)" ]
+}
+
+@test "the host claude wrapper refuses it too, and never runs claude" {
+  command -v zsh >/dev/null || skip "zsh not installed"
+  p="$(mkproj closedh)"; d="$(histproj "$p")"; plant "$d"; chmod 0311 "$d/memory"
+  mkdir -p "$BATS_TEST_TMPDIR/hb"; printf '#!/bin/sh\necho RAN\n' > "$BATS_TEST_TMPDIR/hb/claude"; chmod +x "$BATS_TEST_TMPDIR/hb/claude"
+  cd "$p"
+  run env -i PATH="$BATS_TEST_TMPDIR/hb:/usr/bin:/bin" HOME="$AIRLOCK_HOME" TERM=xterm \
+    AIRLOCK_TMP_BASE="$BATS_TEST_TMPDIR/scratch" zsh -f -c ". '$ZSH_LIB'; claude" </dev/null
+  chmod 0755 "$d/memory"
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"can't look through"* ]]
+  [[ "$output" != *RAN* ]]
+}
+
+@test "a link whose name holds escape sequences is shown without them, by launcher and wrapper" {
+  command -v zsh >/dev/null || skip "zsh not installed"
+  p="$(mkproj escname)"; d="$(histproj "$p")"; mkdir -p "$d"; ln -s /etc/hostname "$d/a"$'\e'"[8mb"
+  run _launch "$p"
+  [ "$status" -eq 1 ]; [[ "$output" == *symlink* && "$output" != *$'\e'* ]]
+  cd "$p"
+  run env -i PATH="/usr/bin:/bin" HOME="$AIRLOCK_HOME" TERM=xterm zsh -f -c ". '$ZSH_LIB'; claude" </dev/null
+  [ "$status" -eq 1 ]; [[ "$output" == *symlink* && "$output" != *$'\e'* ]]
+}

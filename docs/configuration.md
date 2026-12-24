@@ -100,7 +100,7 @@ because the project directory is untrusted. Unknown keys are ignored. See
 | `share = <relpath> ...` | Mount a sibling folder **read-only** at its real path (approved on the host). |
 | `share_rw = <relpath> ...` | Mount it **read-write**. Louder prompt; a separate approval from read. |
 | `artifact_dirs = venv frontend/node_modules` | Extra build-output directories kept container-local, added to the default. Relative paths only. |
-| `image = claude-airlock:playwright` | Use a heavier image. Must be a `claude-airlock:*` tag. |
+| `image = claude-airlock:playwright` | Use another image. Must be a `claude-airlock:*` tag. **Approved once on the host**: an older image carries older containment. |
 
 Deliberately **not** settable here, because the box can write this file: the egress
 posture, secrets, mounts, sockets, the login mode and the permission mode. Those are
@@ -108,10 +108,12 @@ host-only grants.
 
 ### Approvals
 
-At launch you are prompted for each new `egress =` entry and each new share. Approved
-entries apply silently after that. An unexpected entry, say one added by a compromised
-session, prompts and is skipped unless you approve it. Approvals live in the host state
-dir. Approving a read share never grants write.
+At launch you are prompted for each new `egress =` entry, each new share and a new `image =`
+(without an approval the default image is used). Approved entries apply silently after that.
+An unexpected entry, say one added by a compromised session, prompts and is skipped unless
+you approve it. Approvals live in the host state dir (`approved-egress`, `approved-shares`,
+`approved-shares-rw`, `approved-images`). Approving a read share never grants write. A
+config that is a symlink, or lies in a symlinked `.airlock`, stops the launch.
 
 Prompts are asked only of a terminal on stdin. Without one the answer is no, so piped input
 cannot approve anything (see [Scripts and service units](#scripts-and-service-units)).

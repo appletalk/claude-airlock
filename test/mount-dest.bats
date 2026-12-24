@@ -193,3 +193,30 @@ histslug() { printf '%s' "$1" | sed 's#[^a-zA-Z0-9]#-#g'; }
   [ "$status" -eq 0 ] || { echo "$output"; return 1; }
   engine_args | grep -q -- "^$p/.git/hooks:$p/.git/hooks:ro$"
 }
+
+@test "a second spelling of an artifact dir (./a, a//b) does not hide that another lies inside it" {
+  p="$(mkproj dotart)"; sd="$(state_dir "$p")"
+  mkdir -p "$sd/artifacts/a" "$sd/artifacts/.__a"
+  ln -s /usr/local "$sd/artifacts/a/x"; ln -s /usr/local "$sd/artifacts/.__a/x"
+  for v in "a a/x/bin" "./a a/x/bin" "a ./a/x/bin" "a/ a//x/bin" "a/. a/./x/bin"; do
+    write_config "$p" "artifact_dirs = $v"
+    run _launch "$p"
+    [ "$status" -ne 0 ] || { echo "launched with: $v"; return 1; }
+    [ -z "$(invoked_engine)" ]
+  done
+}
+
+@test "artifact dirs are mounted once, at one spelling, and '.' is not one" {
+  p="$(mkproj onespell)"; write_config "$p" "artifact_dirs = ./venv venv/ . ./ build//out"
+  _launch "$p" >/dev/null 2>&1
+  [ "$(engine_args | grep -c -- ":$p/venv:rw$")" = 1 ]
+  engine_args | grep -q -- ":$p/build/out:rw$"
+  ! engine_args | grep -qE -- "artifacts/\.?:|:$p/(\.|\./.*|.*//.*):" || false
+}
+
+@test "a workspace that is a link to a protected directory refuses the launch" {
+  mkdir -p "$AIRLOCK_HOME/.ssh" "$SHARE_BASE/outer"; ln -s "$AIRLOCK_HOME/.ssh" "$SHARE_BASE/outer/inner"
+  run _launch "$SHARE_BASE/outer/inner"
+  [ "$status" -ne 0 ]; [[ "$output" == *protected* ]] || { echo "$output"; return 1; }
+  [ -z "$(invoked_engine)" ]
+}

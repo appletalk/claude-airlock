@@ -441,3 +441,43 @@ commit_init() { git -C "$1" -c user.name=t -c user.email=t@t commit -q --allow-e
   refute_bound "$SHARE_BASE/parent/.git"
   refute_bound "$SHARE_BASE/parent"
 }
+
+@test "a share_rw root or a worktree checkout that can't be searched refuses (not read as 'no repo')" {
+  p="$(mkproj closed)"; mkrepo "$SHARE_BASE/lib"
+  write_config "$p" "share_rw = lib"; approve "$p" lib -rw
+  chmod 000 "$SHARE_BASE/lib"; run _launch "$p"; chmod 755 "$SHARE_BASE/lib"
+  [ "$status" -eq 1 ]; [[ "$output" == *"permissions"* ]]; [ -z "$(invoked_engine)" ]
+
+  q="$(mkproj closedwt)"; mkrepo "$q"; commit_init "$q"; git -C "$q" worktree add -q "$q/wt/one"
+  for d in "$q/wt/one" "$q/wt"; do
+    chmod 000 "$d"; run _launch "$q"; chmod 755 "$d"
+    [ "$status" -eq 1 ]; [[ "$output" == *"permissions"* ]]; [ -z "$(invoked_engine)" ]
+  done
+}
+
+@test "a symlinked hook in an in-root core.hooksPath: its target is bound read-only" {
+  p="$(mkproj hplink)"; mkrepo "$p"; mkdir -p "$p/.githooks" "$p/scripts"; : > "$p/scripts/pc.sh"
+  ln -s ../scripts/pc.sh "$p/.githooks/pre-commit"; git -C "$p" config core.hooksPath .githooks
+  _launch "$p" >/dev/null 2>&1
+  bound "$p/scripts/pc.sh" ro
+  rm "$p/scripts/pc.sh"; run _launch "$p"      # dangling: the box could create it
+  [ "$status" -eq 1 ]
+}
+
+@test "every directory above a read-only bind is a mount point of its own, parents first" {
+  p="$(mkproj parents)"; mkrepo "$p"; commit_init "$p"; mkdir -p "$p/tools/git/hooks"
+  git -C "$p" config core.hooksPath tools/git/hooks; git -C "$p" worktree add -q "$BATS_TEST_TMPDIR/out"
+  _launch "$p" >/dev/null 2>&1
+  bound "$p/tools" rw; bound "$p/tools/git" rw; bound "$p/tools/git/hooks" ro
+  bound "$p/.git/worktrees" rw
+  [ "$(engine_args | grep -n -- "^$p/tools:" | cut -d: -f1)" -lt "$(engine_args | grep -n -- "^$p/tools/git/hooks:" | cut -d: -f1)" ]
+  no_dup_dest
+}
+
+@test "a directory already mounted (an artifact dir) is not mounted a second time for a path below it" {
+  p="$(mkproj dup)"; mkrepo "$p"; mkdir -p "$p/node_modules/x/hooks"
+  git -C "$p" config core.hooksPath node_modules/x/hooks
+  _launch "$p" >/dev/null 2>&1
+  [ "$(invoked_engine)" = "$ENGINE" ]
+  no_dup_dest
+}

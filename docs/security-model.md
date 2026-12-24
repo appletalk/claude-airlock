@@ -333,11 +333,13 @@ In the workspace and every `share_rw`, these are read-only:
 - the `.git` pointer files of in-root linked worktrees and submodule checkouts, and the
   configs of submodule gitdirs, nested ones included;
 - the hooks, an in-root `core.hooksPath` (resolved per worktree), and the in-root target
-  of a hook that is a symlink.
+  of a hook that is a symlink, in either place.
 
 How it holds:
 
-- Each git directory is bound onto itself, so it cannot be renamed away and replaced.
+- Each git directory, and every directory between the shared root and a bound path, is bound
+  onto itself, so it cannot be renamed away and replaced. (Inside the box, moving a file
+  between such a directory and another is then a copy, not a rename.)
 - Each bound path is pinned by device and inode and checked again right before the engine
   starts, so one swapped for a link or another directory while a secret prompt waited
   stops the launch.

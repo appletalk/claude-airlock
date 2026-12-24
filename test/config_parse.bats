@@ -45,10 +45,33 @@ setup() { setup_airlock_env; }
   [[ "$args" == *"claude-airlock:"* ]]   # fell back to the default tag
 }
 
-@test "a claude-airlock:* image override is honored" {
+@test "an image override is used only once the operator approved it" {
   p="$(mkproj)"; write_config "$p" "image = claude-airlock:playwright"
-  _launch "$p"
+  run _launch "$p"                                 # no terminal: nobody approves
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"not yet approved"* ]]
+  [[ "$(engine_args)" != *"claude-airlock:playwright"* ]]
+  mkdir -p "$(state_dir "$p")"; echo claude-airlock:playwright > "$(state_dir "$p")/approved-images"
+  run _launch "$p"
+  [[ "$output" != *"not yet approved"* ]]
   [[ "$(engine_args)" == *"claude-airlock:playwright"* ]]
+}
+
+@test "approving one image approves no other" {
+  p="$(mkproj)"; write_config "$p" "image = claude-airlock:old"
+  mkdir -p "$(state_dir "$p")"; echo claude-airlock:older > "$(state_dir "$p")/approved-images"
+  run _launch "$p"
+  [[ "$(engine_args)" != *"claude-airlock:old"* ]]
+}
+
+@test "a config that is a symlink, or in a symlinked .airlock, refuses the launch" {
+  p="$(mkproj)"; printf 'artifact_dirs = elsewhere\n' > "$AIRLOCK_HOME/hostfile"
+  ln -s "$AIRLOCK_HOME/hostfile" "$p/.airlock/config"
+  run _launch "$p"; [ "$status" -eq 1 ]; [[ "$output" == *"symlink"* ]]
+  [ -z "$(invoked_engine)" ]
+  rm "$p/.airlock/config"; rmdir "$p/.airlock"
+  mkdir "$AIRLOCK_HOME/d"; mv "$AIRLOCK_HOME/hostfile" "$AIRLOCK_HOME/d/config"; ln -s "$AIRLOCK_HOME/d" "$p/.airlock"
+  run _launch "$p"; [ "$status" -eq 1 ]; [ -z "$(invoked_engine)" ]
 }
 
 # Auth mode is HOST-gated. A box that could set persist_login in its own (box-writable)
@@ -232,4 +255,14 @@ EOF
   [ ! -e "$p/pwned" ]
   engine_args | grep -q -- "/frontend/node_modules:rw"
   ! engine_args | grep -q -- "a;b" || false
+}
+
+@test "escape sequences in the config never reach the terminal" {
+  esc=$'\e[2J\e[8m'
+  for l in "artifact_dirs = a${esc}b" "share = a${esc}b" "share_rw = a${esc}b" "egress = a${esc}b"; do
+    p="$(mkproj)"; write_config "$p" "$l"
+    run _launch "$p"
+    [[ "$output" == *"config"* ]] || { echo "no message for: $l" | cat -v; return 1; }
+    [[ "$output" != *$'\e'* ]] || { echo "raw escape from: $l" | cat -v; return 1; }
+  done
 }

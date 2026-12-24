@@ -75,10 +75,18 @@ claude() {
   # something you did on purpose and it is not ours to delete.
   local histproj="$HOME/.claude/projects/${PWD//[^a-zA-Z0-9]/-}" links
   if [[ -d "$histproj" ]]; then
-    links="$(find "$histproj" -type l 2>/dev/null)"
+    # A directory find can't list may still open by name (mode 0311): not looked into is not
+    # the same as empty, so that refuses too.
+    if ! links="$(find "$histproj" -type l 2>/dev/null)"; then
+      print -u2 "claude: refusing to start: can't look through all of the shared session directory"
+      print -u2 "  $histproj"
+      print -u2 "  A box may have changed the permissions of a directory in it. Inspect it, restore"
+      print -u2 "  them, then retry."
+      return 1
+    fi
     if [[ -n "$links" ]]; then
       print -u2 "claude: refusing to start: symlink(s) in the shared session directory $histproj"
-      print -r -- "$links" | sed 's/^/    /' >&2
+      print -r -- "${(V)links//$'\n'/ | }" | sed 's/^/    /' >&2   # (V): control characters made visible
       print -u2 "  Host Claude follows symlinks when it loads this project's memory, so a box that"
       print -u2 "  planted one can make it read any file you can. Remove them, then retry."
       return 1

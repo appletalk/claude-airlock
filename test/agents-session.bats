@@ -349,3 +349,11 @@ stop() { PATH="$T/sb:$PATH" run "$S" "$@"; }
     AGENTS_STOP_WAIT=1 stop /x.sock
     [[ "$output" == *"still running after 1 s"*"tmux-spawn-a.scope"* ]] || { echo "$output"; return 1; }
 }
+
+@test "a link planted at the adoption marker makes session-run create nothing through it" {
+    mkdir -p "$(convs proj)"
+    ln -s "$h/planted" "$(convs proj)/.agent-session-adopted"
+    session proj.main
+    [ ! -e "$h/planted" ]
+    [[ "$(calls)" == *"--name proj.main"* ]]
+}
