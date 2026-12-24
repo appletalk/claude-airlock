@@ -296,3 +296,29 @@ MIIB
   [[ "$output" == *"the posture is not a proxy: launches are refused"* ]]
 }
 
+
+# Recording required for a project (AIRLOCK_REQUIRE_RECORD): only a listener whose manifest,
+# root's, says so.
+clients() { printf '# airlock-envoy: hosts\n%b' "${1:-}" > "$SD/work.clients"; chmod 644 "$SD/work.clients"; owns 0 "$SD/work.clients"; }
+rec() { : > "$ENGINE_ARGS_FILE"; printf 'AIRLOCK_REQUIRE_RECORD=%q\n' "$1" > "$BATS_TEST_TMPDIR/config"; TEST_AIRLOCK_CONFIG="$BATS_TEST_TMPDIR/config" run _launch "$P"; }
+@test "recording required: a listener that doesn't record, or no manifest, refuses; one that does launches" {
+  rec "$P"; [ "$status" -ne 0 ]; refute launched; [[ "$output" == *"doesn't record"* ]]
+  clients 'git.example.org 443 git yes\n'; rec "$P"; [ "$status" -ne 0 ]; refute launched
+  clients '#record: on\n # record: on\n# record: on.\n'; rec "$P"; [ "$status" -ne 0 ]; refute launched
+  clients '# record: on\ngit.example.org 443 git yes\n'; rec "$P"; launched
+  chmod 666 "$SD/work.clients"; rec "$P"; [ "$status" -ne 0 ]; refute launched          # anyone could have said so
+  chmod 644 "$SD/work.clients"; owns 1000 "$SD/work.clients"; rec "$P"; [ "$status" -ne 0 ]; refute launched
+}
+
+@test "recording required for which projects: this one, one above it, all; not a neighbour; a relative path reads as all" {
+  for v in "$P" "$P/" "$(dirname "$P")" "/nowhere:$P" all relative; do rec "$v"; [ "$status" -ne 0 ] || { echo "launched: $v"; return 1; }; done
+  for v in "" "$P-other" "${P%?}" "/nowhere"; do rec "$v"; launched || { echo "refused: $v: $output"; return 1; }; done
+}
+
+@test "recording required: a posture that isn't a proxy, or another granted socket beside it, refuses" {
+  clients '# record: on\n'
+  mkdir -p "$(state_dir "$P")"; printf '%s\n' "$SD/other.sock" > "$(state_dir "$P")/sockets"
+  rec "$P"; [ "$status" -ne 0 ]; refute launched; [[ "$output" == *"other sockets"* ]]
+  rm "$(state_dir "$P")/sockets"; _launch "$P" egress minimal >/dev/null
+  rec "$P"; [ "$status" -ne 0 ]; refute launched; [[ "$output" == *"not a proxy that records"* ]]
+}

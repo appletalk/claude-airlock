@@ -234,3 +234,8 @@ its socket has no usable CA beside it: a project moved to a listener that doesn'
 CA that failed to publish. The proxy side has its own check (airlock-envoy's
 `intercept-required` site line); this one catches what the site file can't see, the socket a
 project's boxes actually use.
+
+To let a project start only where its requests to the model are recorded, name it in
+`AIRLOCK_REQUIRE_RECORD`: absolute paths separated by colons (each covers what is below it), or
+`all`. A launch is refused unless the box goes out through a listener whose client manifest says
+`# record: on` (airlock-envoy's `record`), and has no other granted socket.

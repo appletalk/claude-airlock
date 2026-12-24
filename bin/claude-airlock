@@ -105,7 +105,8 @@ unset AIRLOCK_EXTRA_MOUNTS
 # other's off): a launch is refused unless the box goes out through a proxy socket that
 # publishes an interception CA beside it.
 _AIRLOCK_REQUIRE_INTERCEPT_ENV="${AIRLOCK_REQUIRE_INTERCEPT:-}"
-unset AIRLOCK_REQUIRE_INTERCEPT
+_AIRLOCK_REQUIRE_RECORD_ENV="${AIRLOCK_REQUIRE_RECORD:-}"
+unset AIRLOCK_REQUIRE_INTERCEPT AIRLOCK_REQUIRE_RECORD
 
 CONFIG_FILE="${AIRLOCK_CONFIG:-$HOME/.config/claude-airlock/config}"
 # shellcheck disable=SC1090
@@ -119,6 +120,25 @@ for _ri in "${AIRLOCK_REQUIRE_INTERCEPT:-}" "$_AIRLOCK_REQUIRE_INTERCEPT_ENV"; d
     *) echo "claude-airlock: AIRLOCK_REQUIRE_INTERCEPT is '$_ri', not 0 or 1; read as 1 (required)" >&2; _REQUIRE_INTERCEPT=1 ;;
   esac
 done
+
+# Projects whose boxes may only start on a listener that records what they ask the model
+# (airlock-envoy's `record`): absolute paths separated by colons, each with everything below it,
+# or `all`. Config or environment; the two add up.
+_AIRLOCK_RECORD_FOR="${AIRLOCK_REQUIRE_RECORD:-}:$_AIRLOCK_REQUIRE_RECORD_ENV"
+_airlock_record_required() {   # for the workspace at real path $1
+  local p r; local -a ps
+  IFS=: read -r -a ps <<< "$_AIRLOCK_RECORD_FOR"
+  for p in "${ps[@]}"; do
+    case "$p" in
+      '') continue ;;
+      all) return 0 ;;
+      /*) r="$(readlink -f -- "$p" 2>/dev/null)" || r="$p"
+          case "$1/" in "${r%/}"/*) return 0 ;; esac ;;
+      *) echo "claude-airlock: AIRLOCK_REQUIRE_RECORD: '$(printf %q "$p")' is not an absolute path or 'all'; read as all" >&2; return 0 ;;
+    esac
+  done
+  return 1
+}
 
 # The refcount primitives and the `session` subcommand live HERE, above the engine and
 # AIRLOCK_TMP_BASE checks, because the host `claude` wrapper calls them on every start
@@ -454,7 +474,7 @@ _airlock_hostname_ok() {
 }
 _airlock_client_manifest() {
   local LC_ALL=C m line n=0 out="" host rules cred
-  _CLIENT_HOSTS=""
+  _CLIENT_HOSTS="" _PROXY_RECORDS=0
   case "$1" in *.sock) m="${1%.sock}.clients" ;; *) return 0 ;; esac
   [ -e "$m" ] || [ -L "$m" ] || return 0
   if [ -L "$m" ] || [ ! -f "$m" ]; then
@@ -470,6 +490,7 @@ _airlock_client_manifest() {
   fi
   while IFS= read -r line || [ -n "$line" ]; do
     n=$((n + 1))
+    [ "$line" != "# record: on" ] || _PROXY_RECORDS=1   # this listener's requests are recorded
     case "$line" in ''|'#'*) continue ;; esac
     host="" rules="" cred=""
     if [[ "$line" =~ ^([a-z0-9.-]+)\ ([1-9][0-9]{0,4})\ ([a-z][a-z0-9-]{0,31})\ (yes|no)$ ]]; then
@@ -2300,6 +2321,13 @@ if [ "$_REQUIRE_INTERCEPT" = 1 ] && ! _egress_is_proxy "$EGRESS_MODE"; then
   echo "  Set one on the host: airlock egress proxy SOCKET" >&2
   exit 1
 fi
+_REQUIRE_RECORD=0
+if _airlock_record_required "$(readlink -f -- "$WORKSPACE" 2>/dev/null || printf '%s' "$WORKSPACE")"; then _REQUIRE_RECORD=1; fi
+if [ "$_REQUIRE_RECORD" = 1 ] && ! _egress_is_proxy "$EGRESS_MODE"; then
+  echo "claude-airlock: this project's requests must be recorded (AIRLOCK_REQUIRE_RECORD), and egress is" >&2
+  echo "  '${EGRESS_MODE:-minimal}', not a proxy that records; not launching." >&2
+  exit 1
+fi
 if _egress_is_proxy "$EGRESS_MODE"; then
   EGRESS_PROXY="$(_egress_proxy_socket "$EGRESS_MODE")"
   if [ -z "$EGRESS_PROXY" ]; then
@@ -2325,6 +2353,21 @@ if _egress_is_proxy "$EGRESS_MODE"; then
     echo "  The listener needs an 'intercept ... anthropic prepare|on' line (airlock-envoy), or this" >&2
     echo "  project another socket: airlock egress proxy SOCKET. airlock egress show says why." >&2
     exit 1
+  fi
+  if [ "$_REQUIRE_RECORD" = 1 ]; then
+    _airlock_client_manifest "$EGRESS_PROXY" || _PROXY_RECORDS=0
+    if [ "$_PROXY_RECORDS" != 1 ]; then
+      echo "claude-airlock: this project's requests must be recorded (AIRLOCK_REQUIRE_RECORD), and the" >&2
+      echo "  listener at $EGRESS_PROXY doesn't record; not launching." >&2
+      echo "  Give the project a listener with 'record' (airlock-envoy): airlock egress proxy SOCKET" >&2
+      exit 1
+    fi
+    # Another way out would be one nobody records.
+    if [ -s "$STATE_DIR/sockets" ] && grep -qvxF "$EGRESS_PROXY" "$STATE_DIR/sockets"; then
+      echo "claude-airlock: this project's requests must be recorded (AIRLOCK_REQUIRE_RECORD), and it has" >&2
+      echo "  other sockets granted beside the proxy; not launching. airlock socket list shows them." >&2
+      exit 1
+    fi
   fi
   if [ -n "${_REQ_EGRESS:-}" ]; then
     echo "claude-airlock: ignoring .airlock/config 'egress =' ($_REQ_EGRESS): in proxy mode the proxy decides." >&2
