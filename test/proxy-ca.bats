@@ -311,7 +311,7 @@ rec() { : > "$ENGINE_ARGS_FILE"; printf 'AIRLOCK_REQUIRE_RECORD=%q\n' "$1" > "$B
 }
 
 @test "recording required for which projects: this one, one above it, all; not a neighbour; a relative path reads as all" {
-  for v in "$P" "$P/" "$(dirname "$P")" "/nowhere:$P" all relative; do rec "$v"; [ "$status" -ne 0 ] || { echo "launched: $v"; return 1; }; done
+  for v in "$P" "$P/" "$(dirname "$P")" "/nowhere:$P" / all relative; do rec "$v"; [ "$status" -ne 0 ] || { echo "launched: $v"; return 1; }; done
   # a path that isn't there may be a typo or another separator: never quietly unrecorded
   for v in /nowhere "/nowhere $P" "$P,/nowhere" "$P " "$P"$'\n'/tmp "$P/below"; do
     [ "$v" != "$P/below" ] || mkdir -p "$P/below"

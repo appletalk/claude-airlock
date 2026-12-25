@@ -133,8 +133,8 @@ _airlock_record_required() {   # for the workspace at real path $1
       '') continue ;;
       all) return 0 ;;
       /*) if r="$(readlink -e -- "$p" 2>/dev/null)"; then
-            case "$1/" in "${r%/}"/*) return 0 ;; esac
-            case "${r%/}/" in "${1%/}"/*) return 0 ;; esac
+            # ([[: in a case, bash doesn't match an empty "${r%/}"/*, which is what / gives)
+            if [[ "${1%/}/" == "${r%/}"/* || "${r%/}/" == "${1%/}"/* ]]; then return 0; fi
           else
             echo "claude-airlock: AIRLOCK_REQUIRE_RECORD: $(printf %q "$p") doesn't exist (separate paths with colons); read as all" >&2; return 0
           fi ;;
