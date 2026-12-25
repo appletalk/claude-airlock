@@ -545,6 +545,14 @@ commit_init() { git -C "$1" -c user.name=t -c user.email=t@t commit -q --allow-e
   ! engine_args | grep -qE -- "^$p/tools/sub/[^:]*:[^:]*:rw$" || false; no_dup_dest
 }
 
+@test "a share_rw that is an artifact dir too brings no host directory into its store" {
+  p="$(mkproj both)"; mkrepo "$p"; mkdir -p "$p/node_modules/x/hooks"; git -C "$p" config core.hooksPath node_modules/x/hooks
+  write_config "$p" "share_rw = $p/node_modules"; approve "$p" "$p/node_modules" -rw
+  _launch "$p" >/dev/null 2>&1
+  [ "$(invoked_engine)" = "$ENGINE" ]
+  ! engine_args | grep -qE -- "^$p/node_modules/[^:]*:[^:]*:rw$" || false; no_dup_dest
+}
+
 @test "a git path with a line break in its name refuses, and says which" {
   p="$(mkproj nl)"; mkrepo "$p"; commit_init "$p"; git -C "$p" worktree add -q "$p/wt/one"
   mv "$p/.git/worktrees/one" "$p/.git/worktrees/"$'o\nk'

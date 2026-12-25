@@ -321,6 +321,12 @@ rec() { : > "$ENGINE_ARGS_FILE"; printf 'AIRLOCK_REQUIRE_RECORD=%q\n' "$1" > "$B
   for v in "" "$P-other" "$P-other:" ":$P-other"; do rec "$v"; launched || { echo "refused: $v: $output"; return 1; }; done
 }
 
+@test "recording required: a list written as a bash array counts in full" {
+  mkdir -p "$P-other"; printf 'AIRLOCK_REQUIRE_RECORD=(%q %q)\n' "$P-other" "$P" > "$BATS_TEST_TMPDIR/config"
+  : > "$ENGINE_ARGS_FILE"; TEST_AIRLOCK_CONFIG="$BATS_TEST_TMPDIR/config" run _launch "$P"
+  [ "$status" -ne 0 ]; refute launched
+}
+
 @test "airlock egress show says whether recording is required, and met" {
   show() { printf 'AIRLOCK_REQUIRE_RECORD=%q\n' "$1" > "$BATS_TEST_TMPDIR/config"; TEST_AIRLOCK_CONFIG="$BATS_TEST_TMPDIR/config" run _launch "$P" egress show; }
   show "$P"; [[ "$output" == *"recording required (AIRLOCK_REQUIRE_RECORD) and the listener doesn't record: launches are refused"* ]]

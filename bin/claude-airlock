@@ -125,7 +125,8 @@ done
 # (airlock-envoy's `record`): absolute paths separated by colons, each with everything below it
 # (a workspace above one contains it, and counts too), or `all`. A path that isn't there is read
 # as `all`: a typo or another separator must not leave a project unrecorded. Config or environment; the two add up.
-_AIRLOCK_RECORD_FOR="${AIRLOCK_REQUIRE_RECORD:-}:$_AIRLOCK_REQUIRE_RECORD_ENV"
+# (An array in the config, bash after all, is a list too: joined, never only its first element.)
+_AIRLOCK_RECORD_FOR="$(IFS=:; printf '%s' "${AIRLOCK_REQUIRE_RECORD[*]:-}"):$_AIRLOCK_REQUIRE_RECORD_ENV"
 _airlock_record_required() {   # for the workspace at real path $1
   local p r
   while IFS= read -r -d : p; do
@@ -3398,17 +3399,17 @@ _git_really_gone() {
 # The box paths something is mounted at before the git binds, into _git_taken. Once, before
 # _git_emit adds its own: its parents are not somebody else's mounts.
 _git_note_taken() {
-  local a f; local -a fs
+  local a f prev=""; local -a fs
   _git_taken=()
   for a in "${args[@]}"; do
-    case "$a" in
-      *destination=/*|*dst=/*|*target=/*)
+    case "$prev" in
+      --mount)
         IFS=, read -r -a fs <<< "$a"
-        for f in "${fs[@]}"; do case "$f" in destination=/*|dst=/*|target=/*) _git_taken[${f#*=}]=1 ;; esac; done ;;
-      *:/*)
-        IFS=: read -r -a fs <<< "${a#*:}"
-        for f in "${fs[@]}"; do case "$f" in /*) _git_taken[$f]=1 ;; esac; done ;;
+        for f in "${fs[@]}"; do case "$f" in destination=/*|dst=/*|target=/*) f="${f#*=}"; _git_taken["$f"]=1 ;; esac; done ;;
+      -v|--volume)   # SOURCE:DEST[:OPTIONS]; no colon in either path (refused earlier)
+        f="${a#*:}"; f="${f%%:*}"; [ -z "$f" ] || _git_taken["$f"]=1 ;;
     esac
+    prev="$a"
   done
 }
 # Identity a git bind is pinned to: device and inode, and for a file its link count too (a
@@ -3462,7 +3463,10 @@ _git_emit() {   # the collected binds, parents first
         # As far as the mount this path is in: the workspace, or a share with a mount of its own
         # (one inside the workspace has none, and what is above it counts).
         if [ "$p" = "${_git_roots_l[0]}" ]; then break; fi
-        if [ -n "${_git_taken[$p]:-}" ]; then case " ${_git_roots_l[*]} " in *" $p "*) break ;; esac; fi
+        case "$p" in
+          "${_git_roots_l[0]}"/*) ;;
+          *) if [ -n "${_git_taken[$p]:-}" ]; then case " ${_git_roots_l[*]} " in *" $p "*) break ;; esac; fi ;;
+        esac
         if [ "${_git_want[$p]:-}" = ro ]; then continue 2; fi
         if [ -n "${_git_taken[$p]:-}" ]; then continue 2; fi
       done
