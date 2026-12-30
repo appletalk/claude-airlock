@@ -137,7 +137,7 @@ process is reaped.
 
 In `:base` and `:dev`, the validators and infra clients (except `drill`, which is a Debian
 package) are pinned by version and sha256 in `image/dev/Dockerfile`, and so is everything
-else those images download. `:playwright` is not pinned: it installs Playwright and Chromium
+else those images download, except the Ansible collections: those by git commit. `:playwright` is not pinned: it installs Playwright and Chromium
 with npm and Playwright's own installer, at whatever version is current.
 
 - Node, by tarball checksum;

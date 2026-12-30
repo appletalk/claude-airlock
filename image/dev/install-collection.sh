@@ -1,22 +1,18 @@
 #!/usr/bin/env bash
-# install-collection.sh NAME VERSION COMMIT REPO [declares=VERSION]
+# install-collection.sh NAME VERSION COMMIT REPO
 #
 # Installs one Ansible collection into the image from its own git repository: fetches exactly
 # COMMIT, builds the collection from it and installs that, offline and without dependencies.
 # The commit id is the pin (git checks the content against it), so neither Galaxy nor a moved
 # tag decides what gets in. Build time only (Dockerfile, ansible groups).
 #
-# The source must say it is NAME at VERSION. `declares=` is for a release whose galaxy.yml was
-# left at another version: the collection is then installed as VERSION.
+# The source must say it is NAME at VERSION.
 set -euo pipefail
 
 die() { echo "install-collection: $*" >&2; exit 1; }
 
-[ $# -ge 4 ] && [ $# -le 5 ] || die "usage: NAME VERSION COMMIT REPO [declares=VERSION]"
-name=$1 version=$2 commit=$3 repo=$4 declares=$2
-if [ $# -eq 5 ]; then
-  case "$5" in declares=?*) declares="${5#declares=}" ;; *) die "$name: unknown option '$5'" ;; esac
-fi
+[ $# -eq 4 ] || die "usage: NAME VERSION COMMIT REPO"
+name=$1 version=$2 commit=$3 repo=$4
 [[ "$commit" =~ ^[0-9a-f]{40}$ ]] || die "$name: '$commit' is not a full commit id"
 dest="${COLLECTIONS_DIR:-/usr/share/ansible/collections}"
 
@@ -34,8 +30,7 @@ git -C "$src" -c advice.detachedHead=false checkout -q --detach FETCH_HEAD
 
 field() { sed -nE "s/^$1:[[:space:]]*[\"']?([^\"'[:space:]]+).*/\1/p" "$src/galaxy.yml" | head -n 1; }
 [ "$(field namespace).$(field name)" = "$name" ] || die "$commit is $(field namespace).$(field name), not $name"
-[ "$(field version)" = "$declares" ] || die "$name: $commit says version $(field version), not $declares"
-sed -i -E "s/^version:.*/version: \"$version\"/" "$src/galaxy.yml"
+[ "$(field version)" = "$version" ] || die "$name: $commit says version $(field version), not $version"
 
 ansible-galaxy collection build --output-path "$work/out" "$src" </dev/null
 ansible-galaxy collection install --no-deps --offline --force -p "$dest" \

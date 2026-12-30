@@ -156,7 +156,13 @@ EOF
   ! grep -q 'https://galaxy\.ansible\.com' "$df" "$list" || false
   rows="$(grep -vE '^[[:space:]]*(#|$)' "$list")"
   [ "$(wc -l <<<"$rows")" -ge 6 ]
-  ! grep -vE '^[a-z_]+\.[a-z_]+ +[0-9]+\.[0-9]+\.[0-9]+ +[0-9a-f]{40} +https://github\.com/[A-Za-z0-9._/-]+\.git( +declares=[0-9.]+)?$' <<<"$rows" || false
+  ! grep -vE '^[a-z_]+\.[a-z_]+ +[0-9]+\.[0-9]+\.[0-9]+ +[0-9a-f]{40} +https://github\.com/[A-Za-z0-9._/-]+\.git$' <<<"$rows" || false
+  # both build steps stop at the first failure, with nothing that could swallow one. A guard
+  # against accidental edits, not a proof: the build itself is the behavioural test.
+  block="$(awk '/^ARG ANSIBLE_WINDOWS_VERSION/{f=1} f&&/^# =====/{exit} f' "$df")"
+  [ "$(grep -cxF 'RUN set -eux; \' <<<"$block")" -eq 2 ]
+  [ "$(grep -c 'install-collection\.sh ' <<<"$(grep -v '^COPY' <<<"$block")")" -eq 2 ]
+  ! grep -qE 'set \+e|\|\||\btrue\b|^ *: ' <<<"$block" || false
 }
 
 # A repository with one collection in it, and a stand-in for ansible-galaxy that installs what
@@ -165,7 +171,7 @@ _collection_fixture() {
   command -v git >/dev/null || skip "git not installed"
   R="$BATS_TEST_TMPDIR/repo" COLLECTIONS_DIR="$BATS_TEST_TMPDIR/dest"; export COLLECTIONS_DIR
   mkdir -p "$R" "$BATS_TEST_TMPDIR/bin"
-  printf 'namespace: acme\nname: tools\nversion: "%s"\n' "${1:-1.2.3}" > "$R/galaxy.yml"
+  printf 'namespace: acme\nname: tools\nversion: "1.2.3"\n' > "$R/galaxy.yml"
   git -C "$R" init -q
   git -C "$R" add galaxy.yml
   git -C "$R" -c user.name=t -c user.email=t@example.org -c commit.gpgsign=false commit -qm one
@@ -201,10 +207,12 @@ SH
   [ ! -e "$COLLECTIONS_DIR/ansible_collections" ]
 }
 
-@test "install-collection: a release whose galaxy.yml kept another version needs declares=" {
-  _collection_fixture 1.0.0
-  run "$I" acme.tools 1.2.3 "$C" "file://$R";                [ "$status" -ne 0 ]
-  run "$I" acme.tools 1.2.3 "$C" "file://$R" declares=1.0.0; [ "$status" -eq 0 ]
+@test "install-collection: the pinned commit counts, not the newest one" {
+  _collection_fixture
+  sed -i 's/1\.2\.3/2.0.0/' "$R/galaxy.yml"
+  git -C "$R" -c user.name=t -c user.email=t@example.org -c commit.gpgsign=false commit -qam two
+  run "$I" acme.tools 1.2.3 "$C" "file://$R"
+  [ "$status" -eq 0 ]
   grep -q '"version":"1.2.3"' "$COLLECTIONS_DIR/ansible_collections/acme/tools/MANIFEST.json"
 }
 

@@ -351,7 +351,7 @@ ENV GOTOOLCHAIN=local \
 # or collection set (the ansible group's ansible.windows and the ansible-collections group's
 # set, below, are the exceptions).
 #
-# Downloads are pinned by version AND sha256 (per arch): a rebuild either produces the same
+# Downloads are pinned by version AND sha256 (per arch; Ansible collections by git commit): a rebuild either produces the same
 # validator or fails. Each validator belongs to a group (image/dev/groups).
 
 # observability group: promtool from the Prometheus release tarball. Only the promtool binary is
@@ -657,8 +657,8 @@ RUN set -eux; \
 RUN set -eux; \
     if airlock-group ansible-collections; then \
       grep -vE '^[[:space:]]*(#|$)' /tmp/collections/ansible-collections.txt > /tmp/collections/list; \
-      while read -r name version commit repo opt; do \
-        /tmp/collections/install-collection.sh "$name" "$version" "$commit" "$repo" ${opt:+"$opt"}; \
+      while read -r name version commit repo; do \
+        /tmp/collections/install-collection.sh "$name" "$version" "$commit" "$repo"; \
       done < /tmp/collections/list; \
       chmod -R a+rX /usr/share/ansible; \
     fi; \
