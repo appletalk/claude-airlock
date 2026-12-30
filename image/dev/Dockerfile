@@ -247,12 +247,12 @@ RUN set -eux; \
 # interpreter builds (from GitHub, which a box doesn't reach). A project pinned to
 # another Python version fails with uv's "no interpreter found" message instead of a
 # network error.
-ARG UV_VERSION=0.13.13
+ARG UV_VERSION=0.14.0
 RUN set -eux; \
     if ! airlock-group python; then exit 0; fi; \
     case "$(dpkg --print-architecture)" in \
-      amd64) uarch=x86_64; sha=f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9 ;; \
-      arm64) uarch=aarch64; sha=0fde2c32458c8679c6abfd391a99a3c313527d777859ac2331aa9882bff0aa9e ;; \
+      amd64) uarch=x86_64; sha=5ef099434875a9c9178db4c6d058b829f9b0619aaf9258ee38dec848acc216b9 ;; \
+      arm64) uarch=aarch64; sha=8c02faed8eca1fba99194a9ee56c4795ff78d894bb28559cc2898257d7a88fef ;; \
       *) echo "unsupported arch" >&2; exit 1 ;; \
     esac; \
     d="uv-${uarch}-unknown-linux-gnu"; \
@@ -356,13 +356,13 @@ ENV GOTOOLCHAIN=local \
 
 # observability group: promtool from the Prometheus release tarball. Only the promtool binary is
 # extracted; the prometheus server itself is ~half the tarball and we never run it.
-ARG PROMETHEUS_VERSION=3.16.0
+ARG PROMETHEUS_VERSION=3.17.0
 RUN set -eux; \
     if ! airlock-group observability; then exit 0; fi; \
     arch="$(dpkg --print-architecture)"; \
     case "$arch" in \
-      amd64) parch=amd64; sha=68727009472a2c02e1ff7f062fd5b3e637285bffc8fc2d340c76fb449d6e0f34 ;; \
-      arm64) parch=arm64; sha=fd8571b8162f4020232d886f17340bcf92e1722985ae3b4c1d096157826c0fbe ;; \
+      amd64) parch=amd64; sha=9a73a05033c76ccec9dba2285eabdd897d347186908fa79417356f915fdb9427 ;; \
+      arm64) parch=arm64; sha=149efa3659ecb9b656f49ed1c3f6527e5d069730a0f7f54e072afa8f2377ae04 ;; \
       *) echo "unsupported arch: $arch" >&2; exit 1 ;; \
     esac; \
     d="prometheus-${PROMETHEUS_VERSION}.linux-${parch}"; \
@@ -489,13 +489,13 @@ RUN set -eux; \
 # provider (http:, s3:), is the out-of-scope half. A CGO-free Go build (no libc
 # dependency); like Alloy a large binary, since every contrib component is linked in.
 # Upstream publishes one .sha256 per artifact (no combined checksums file).
-ARG OTELCOL_CONTRIB_VERSION=0.166.0
+ARG OTELCOL_CONTRIB_VERSION=0.167.0
 RUN set -eux; \
     if ! airlock-group otelcol; then exit 0; fi; \
     arch="$(dpkg --print-architecture)"; \
     case "$arch" in \
-      amd64) sha=928cb39c115d428c53211818b7e33cd8b26810b8896dc74e0bd13b8d1457c391 ;; \
-      arm64) sha=595e0f99e24d6e161f6fb4a0deea28ac18c4b93c5a4ee482fd3c0f85cbf15582 ;; \
+      amd64) sha=d18d46290e760f6bdd3bed1a5d867e3431609532f429976d70082f37418872b8 ;; \
+      arm64) sha=2d5c09d39b8bfb3d5d86c6d5646388ffbd59c08262129e1efa0e24a969ee14ad ;; \
       *) echo "unsupported arch: $arch" >&2; exit 1 ;; \
     esac; \
     curl -fsSL "https://github.com/open-telemetry/opentelemetry-collector-releases/releases/download/v${OTELCOL_CONTRIB_VERSION}/otelcol-contrib_${OTELCOL_CONTRIB_VERSION}_linux_${arch}.tar.gz" -o /tmp/otelcol.tgz; \
@@ -721,7 +721,7 @@ ENV SOPS_DISABLE_VERSION_CHECK=1
 
 # gt (Gitea CLI, gitea.com/gitea/cli): the release binary from dl.gitea.com. The pins come from
 # the release's checksums.txt (GPG-signed upstream; that key is not verified here).
-ARG GT_VERSION=2.1.0
+ARG GT_VERSION=2.3.0
 # fj (forgejo-cli, codeberg.org/forgejo-contrib/forgejo-cli): Forgejo's own CLI, here for its
 # --help (the box's Forgejo client is gt; fj gets no login). Upstream publishes no checksums, so
 # these pins are the release tarballs' sha256 as first downloaded. Dynamically linked against
@@ -731,9 +731,9 @@ RUN set -eux; \
     if ! airlock-group forgejo; then exit 0; fi; \
     arch="$(dpkg --print-architecture)"; \
     case "$arch" in \
-      amd64) gtsha=9213ab0a6b955f92e8e5e6cbcff811c58d53762cac96e7a84c79061deb0c010d; \
+      amd64) gtsha=b0d151bd85c26b95b779acc18d898fd62558ddc30dcdc7053222c29a29f9c884; \
              fjarch=x86_64; fjsha=6803c12eed17bfadb40ba95da2a6ab58f9b4a7dc10eabfe3512fce7e2fe6216f ;; \
-      arm64) gtsha=a97d1bd0a3690ab6a642bf4b239bbb1ba5f2e20f06dd4664322b826780f5449e; \
+      arm64) gtsha=10479699e4d7e8401a57d8bb97f79664fef94c26ca97c470af21d3e6643842ff; \
              fjarch=aarch64; fjsha=198987908e194704b4a350119596547bc95cd9b6518024d6d02c26f061cfce83 ;; \
       *) echo "unsupported arch: $arch" >&2; exit 1 ;; \
     esac; \
