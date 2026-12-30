@@ -726,6 +726,8 @@ ARG GT_VERSION=2.3.0
 # --help (the box's Forgejo client is gt; fj gets no login). Upstream publishes no checksums, so
 # these pins are the release tarballs' sha256 as first downloaded. Dynamically linked against
 # glibc and OpenSSL 3 (both in the base); the version run below fails the build without them.
+# --http1.1 for fj: over HTTP/2 codeberg.org sends the whole file, then resets the stream (curl
+# exit 92) on every try, so retries don't help.
 ARG FJ_VERSION=0.7.0
 RUN set -eux; \
     if ! airlock-group forgejo; then exit 0; fi; \
@@ -740,7 +742,7 @@ RUN set -eux; \
     curl -fsSL "https://dl.gitea.com/gitea-cli/${GT_VERSION}/gitea-cli-${GT_VERSION}-linux-${arch}" -o /tmp/gt; \
     echo "${gtsha}  /tmp/gt" | sha256sum -c -; \
     install -m 0555 /tmp/gt /usr/local/bin/gt; \
-    curl -fsSL "https://codeberg.org/forgejo-contrib/forgejo-cli/releases/download/v${FJ_VERSION}/forgejo-cli-${fjarch}-linux.tar.gz" -o /tmp/fj.tgz; \
+    curl -fsSL --http1.1 "https://codeberg.org/forgejo-contrib/forgejo-cli/releases/download/v${FJ_VERSION}/forgejo-cli-${fjarch}-linux.tar.gz" -o /tmp/fj.tgz; \
     echo "${fjsha}  /tmp/fj.tgz" | sha256sum -c -; \
     tar -xzf /tmp/fj.tgz -C /usr/local/bin --no-same-owner fj; \
     chmod 0555 /usr/local/bin/fj; \
