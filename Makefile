@@ -21,7 +21,7 @@ SHELL_SCRIPTS := bin/claude-airlock bin/install.sh bin/bundle.sh bin/install-bun
                  scripts/bootstrap-tools.sh \
                  scripts/airlock-doctor.sh lib/host-dns.sh lib/clipboard-image.sh lib/runsc-check.sh \
                  scripts/image-smoke.sh scripts/init-checks.sh scripts/validator-checks.sh scripts/bench-runtime.sh \
-                 scripts/run-tests.sh \
+                 scripts/run-tests.sh image/dev/install-collection.sh \
                  agents/install.sh agents/airlock-agents-apply agents/operator agents/share/completion.bash \
                  agents/lib/session-run agents/lib/session-stop agents/lib/web-session-run \
                  agents/lib/web-worker agents/lib/guard-worker agents/lib/worker-common.sh agents/lib/agent-relay \

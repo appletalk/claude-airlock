@@ -147,21 +147,72 @@ EOF
   grep -qF 'ENV GOTOOLCHAIN=local' <<<"$block"
 }
 
-@test "ansible.windows is pinned by version and sha256, and the pin is checked" {
+@test "every Ansible collection is pinned by commit and built from git, never from Galaxy" {
   df="$BATS_TEST_DIRNAME/../image/dev/Dockerfile"
+  list="$BATS_TEST_DIRNAME/../image/dev/ansible-collections.txt"
   grep -qE '^ARG ANSIBLE_WINDOWS_VERSION=[0-9]+\.[0-9]+\.[0-9]+$' "$df"
-  grep -qE '^ARG ANSIBLE_WINDOWS_SHA256=[0-9a-f]{64}$' "$df"
-  block="$(awk '/^ARG ANSIBLE_WINDOWS_VERSION/{f=1} f{print} f&&/collection list/{exit}' "$df")"
-  # the versioned tarball is fetched to $t, checked against the pinned sha256, and that
-  # same file is installed, without dependencies, in that order
-  grep -qF 'ansible-windows-${ANSIBLE_WINDOWS_VERSION}.tar.gz" -o "$t"; \' <<<"$block"
-  grep -qxF '    echo "${ANSIBLE_WINDOWS_SHA256}  $t" | sha256sum -c -; \' <<<"$block"
-  grep -qxF '    ansible-galaxy collection install --no-deps --offline -p /usr/share/ansible/collections "$t"; \' <<<"$block"
-  awk '/sha256sum -c -/{c=NR} /collection install/{i=NR} END{exit !(c && i && c < i)}' <<<"$block"
-  # ...under `set -e`, with nothing that could swallow a failure. A guard against
-  # accidental edits, not a proof: the build itself is the behavioural test.
-  grep -qxF 'RUN set -eux; \' <<<"$block"
-  ! grep -qE 'set \+e|\|\||\btrue\b|^ *: ' <<<"$block" || false
+  grep -qE '^ARG ANSIBLE_WINDOWS_COMMIT=[0-9a-f]{40}$' "$df"
+  grep -qF 'install-collection.sh ansible.windows "$ANSIBLE_WINDOWS_VERSION" "$ANSIBLE_WINDOWS_COMMIT" \' "$df"
+  ! grep -q 'https://galaxy\.ansible\.com' "$df" "$list" || false
+  rows="$(grep -vE '^[[:space:]]*(#|$)' "$list")"
+  [ "$(wc -l <<<"$rows")" -ge 6 ]
+  ! grep -vE '^[a-z_]+\.[a-z_]+ +[0-9]+\.[0-9]+\.[0-9]+ +[0-9a-f]{40} +https://github\.com/[A-Za-z0-9._/-]+\.git( +declares=[0-9.]+)?$' <<<"$rows" || false
+}
+
+# A repository with one collection in it, and a stand-in for ansible-galaxy that installs what
+# `build` was given (or nothing, with NOOP set).
+_collection_fixture() {
+  command -v git >/dev/null || skip "git not installed"
+  R="$BATS_TEST_TMPDIR/repo" COLLECTIONS_DIR="$BATS_TEST_TMPDIR/dest"; export COLLECTIONS_DIR
+  mkdir -p "$R" "$BATS_TEST_TMPDIR/bin"
+  printf 'namespace: acme\nname: tools\nversion: "%s"\n' "${1:-1.2.3}" > "$R/galaxy.yml"
+  git -C "$R" init -q
+  git -C "$R" add galaxy.yml
+  git -C "$R" -c user.name=t -c user.email=t@example.org -c commit.gpgsign=false commit -qm one
+  git -C "$R" config uploadpack.allowAnySHA1InWant true
+  C="$(git -C "$R" rev-parse HEAD)"
+  cat > "$BATS_TEST_TMPDIR/bin/ansible-galaxy" <<'SH'
+#!/usr/bin/env bash
+[ "$2" = build ] && { v="$(sed -n 's/^version: "\(.*\)"/\1/p' "$5/galaxy.yml")"; mkdir -p "$4"; echo "$v" > "$4/acme-tools-$v.tar.gz"; }
+if [ "$2" = install ] && [ -z "${NOOP:-}" ]; then
+  d="$COLLECTIONS_DIR/ansible_collections/acme/tools"; mkdir -p "$d"
+  printf '{"collection_info":{"namespace":"acme","name":"tools","version":"%s"}}' "$(cat "${@: -1}")" > "$d/MANIFEST.json"
+fi
+exit 0
+SH
+  chmod +x "$BATS_TEST_TMPDIR/bin/ansible-galaxy"
+  PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+  I="$BATS_TEST_DIRNAME/../image/dev/install-collection.sh"
+}
+
+@test "install-collection: the pinned commit is built and installed" {
+  _collection_fixture
+  run "$I" acme.tools 1.2.3 "$C" "file://$R"
+  [ "$status" -eq 0 ]
+  grep -q '"version":"1.2.3"' "$COLLECTIONS_DIR/ansible_collections/acme/tools/MANIFEST.json"
+}
+
+@test "install-collection: another collection, version or commit is refused" {
+  _collection_fixture
+  run "$I" acme.other 1.2.3 "$C" "file://$R";              [ "$status" -ne 0 ]; [[ "$output" == *"is acme.tools, not acme.other"* ]]
+  run "$I" acme.tools 9.9.9 "$C" "file://$R";              [ "$status" -ne 0 ]; [[ "$output" == *"says version 1.2.3, not 9.9.9"* ]]
+  run "$I" acme.tools 1.2.3 1.2.3 "file://$R";             [ "$status" -ne 0 ]; [[ "$output" == *"not a full commit id"* ]]
+  run "$I" acme.tools 1.2.3 "$(printf '0%.0s' {1..40})" "file://$R"; [ "$status" -ne 0 ]
+  [ ! -e "$COLLECTIONS_DIR/ansible_collections" ]
+}
+
+@test "install-collection: a release whose galaxy.yml kept another version needs declares=" {
+  _collection_fixture 1.0.0
+  run "$I" acme.tools 1.2.3 "$C" "file://$R";                [ "$status" -ne 0 ]
+  run "$I" acme.tools 1.2.3 "$C" "file://$R" declares=1.0.0; [ "$status" -eq 0 ]
+  grep -q '"version":"1.2.3"' "$COLLECTIONS_DIR/ansible_collections/acme/tools/MANIFEST.json"
+}
+
+@test "install-collection: an install that did nothing is a failure" {
+  _collection_fixture
+  NOOP=1 run "$I" acme.tools 1.2.3 "$C" "file://$R"
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"is not in $COLLECTIONS_DIR after the install"* ]]
 }
 
 @test "the ansible venv installs only hash-pinned packages" {

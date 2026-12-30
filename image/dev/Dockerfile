@@ -640,44 +640,29 @@ RUN set -eux; \
 # `--syntax-check` rejects every win_* task and ansible-lint quietly skips them; with it a
 # box can check Windows playbooks' module names offline. Only the collection: pywinrm and
 # Kerberos are for connecting to a Windows host, which a box has no path to. No collection
-# dependencies. Pinned like the downloads below: version + sha256 of Galaxy's tarball.
-# Bump: pick a release at least 7 days old, take the sha256 from Galaxy's v3 API, and
-# check it against `curl -fsSL <download_url> | sha256sum`.
+# dependencies. Built from the pinned commit of its own repository by install-collection.sh,
+# not downloaded from Galaxy: Galaxy lets a published version be replaced, and went offline
+# over a security incident in December 2026. Bump as in ansible-collections.txt.
 ARG ANSIBLE_WINDOWS_VERSION=3.9.2
-ARG ANSIBLE_WINDOWS_SHA256=d1452eb1fa6b55ec75a81be32daa08e9ab0d5086dc3ad5ec8687e3a80b366422
+ARG ANSIBLE_WINDOWS_COMMIT=cbefbbd7d1f9bf1b244a0c24f29d3d4efc880651
+COPY install-collection.sh ansible-collections.txt /tmp/collections/
 RUN set -eux; \
     if ! airlock-group ansible; then exit 0; fi; \
-    export ANSIBLE_HOME=/tmp/ansible-home; \
-    t="/tmp/ansible-windows-${ANSIBLE_WINDOWS_VERSION}.tar.gz"; \
-    curl -fsSL "https://galaxy.ansible.com/api/v3/plugin/ansible/content/published/collections/artifacts/ansible-windows-${ANSIBLE_WINDOWS_VERSION}.tar.gz" -o "$t"; \
-    echo "${ANSIBLE_WINDOWS_SHA256}  $t" | sha256sum -c -; \
-    ansible-galaxy collection install --no-deps --offline -p /usr/share/ansible/collections "$t"; \
-    chmod -R a+rX /usr/share/ansible; \
-    ansible-galaxy collection list ansible.windows -p /usr/share/ansible/collections \
-      | awk -v v="$ANSIBLE_WINDOWS_VERSION" '$1 == "ansible.windows" && $2 == v {ok=1} END {exit !ok}'; \
-    rm -rf "$t" "$ANSIBLE_HOME"
+    /tmp/collections/install-collection.sh ansible.windows "$ANSIBLE_WINDOWS_VERSION" "$ANSIBLE_WINDOWS_COMMIT" \
+      https://github.com/ansible-collections/ansible.windows.git; \
+    chmod -R a+rX /usr/share/ansible
 
-# ansible-collections group: the collections in ansible-collections.txt, each fetched from
-# Galaxy, checked against its pinned sha256 and installed offline without dependencies into
-# the same default path as ansible.windows (see the note there on collections_path).
-COPY ansible-collections.txt /tmp/ansible-collections.txt
+# ansible-collections group: the collections in ansible-collections.txt, built the same way
+# into the same default path as ansible.windows (see the note there on collections_path).
 RUN set -eux; \
     if airlock-group ansible-collections; then \
-      export ANSIBLE_HOME=/tmp/ansible-home; \
-      grep -vE '^[[:space:]]*(#|$)' /tmp/ansible-collections.txt > /tmp/ansible-collections.list; \
-      while read -r name version sha; do \
-        f="$(printf '%s' "$name" | tr . -)-${version}.tar.gz"; \
-        curl -fsSL </dev/null "https://galaxy.ansible.com/api/v3/plugin/ansible/content/published/collections/artifacts/${f}" -o "/tmp/${f}"; \
-        echo "${sha}  /tmp/${f}" | sha256sum -c -; \
-        ansible-galaxy collection install --no-deps --offline -p /usr/share/ansible/collections "/tmp/${f}" </dev/null; \
-        ansible-galaxy collection list "$name" -p /usr/share/ansible/collections </dev/null \
-          | awk -v n="$name" -v v="$version" '$1 == n && $2 == v {ok=1} END {exit !ok}'; \
-        rm -f "/tmp/${f}"; \
-      done < /tmp/ansible-collections.list; \
+      grep -vE '^[[:space:]]*(#|$)' /tmp/collections/ansible-collections.txt > /tmp/collections/list; \
+      while read -r name version commit repo opt; do \
+        /tmp/collections/install-collection.sh "$name" "$version" "$commit" "$repo" ${opt:+"$opt"}; \
+      done < /tmp/collections/list; \
       chmod -R a+rX /usr/share/ansible; \
-      rm -rf "$ANSIBLE_HOME" /tmp/ansible-collections.list; \
     fi; \
-    rm -f /tmp/ansible-collections.txt
+    rm -rf /tmp/collections
 
 # ============================================================================
 # Infra clients - kubectl, helm, sops (kubernetes group); gt, fj (forgejo group).

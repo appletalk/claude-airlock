@@ -146,7 +146,8 @@ with npm and Playwright's own installer, at whatever version is current.
   `sum.golang.org` in its `egress =`);
 - the ansible-lint venv, by a hash for every package (`image/dev/ansible-requirements.txt`);
 - the Python wheel sets, by a hash for every wheel (`image/dev/python-wheels/<set>.txt`);
-- the `ansible.windows` collection and the `ansible-collections` set (`image/dev/ansible-collections.txt`), by Galaxy tarball checksum;
+- the `ansible.windows` collection and the `ansible-collections` set (`image/dev/ansible-collections.txt`), by commit, built from
+  their own repositories, not from Galaxy;
 - vmalert and vmalert-tool by the release's per-binary checksums, amtool by its tarball's;
 - Claude Code, through a vendored copy of its installer (`image/claude-install.sh`), which
   checks the binary against the release manifest. `make claude-installer-diff` shows what

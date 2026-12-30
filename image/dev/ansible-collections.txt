@@ -1,13 +1,14 @@
-# ansible-collections group (image/dev/groups): extra collections installed offline into
-# Ansible's default path, so syntax-check and ansible-lint resolve their module names in a
-# box. One per line: name, version, sha256 of Galaxy's artifact tarball. Installed with
-# --no-deps (community.general declares community.library_inventory_filtering_v1, which
-# only its inventory plugins use). Bump: pick a release at least 7 days old, take the
-# sha256 from Galaxy's v3 API (.../collections/index/<ns>/<name>/versions/<v>/, field
-# artifact.sha256), and check it against `curl -fsSL <download_url> | sha256sum`.
-community.general     14.1.0   66ff821506a82ba6eb658245fa66be3fa38f38b033980df9d545e435344a6f75
-community.postgresql  5.1.4    91efa9b0d8b4535e125906afd0e8dc74f5a0ff4fad3891666b66c1f85d3551c2
-community.sops        2.5.1    244348bda9d68659563b4a5375387412ba8429a6fde41968dfbd7a49fcb82883
-vmware.vmware         2.13.0   2cdf0e9fc424aec9c8df9940af52547af1ffeb6a96ba2e1c79241b86461ee79c
-vmware.vmware_rest    5.1.0    5657897e8346ecc86216e404a360d6ab680d66a0bf1aa8c1ec98d4f99672e313
-oxlorg.opnsense       26.1.11  13d0a4b831eb82b98f866d0e8f441489693e865313d8122e2cc0f8b2e01e9108
+# ansible-collections group (image/dev/groups): extra collections installed into Ansible's
+# default path, so syntax-check and ansible-lint resolve their module names in a box. One per
+# line: name, version, commit, repository, and `declares=<version>` where the release's own
+# galaxy.yml names another version. Built from that commit by install-collection.sh, without
+# Galaxy and without dependencies (community.general declares
+# community.library_inventory_filtering_v1, which only its inventory plugins use). Bump: pick
+# a release at least 7 days old and take the commit its tag points to
+# (`git ls-remote <repository> 'refs/tags/<version>*'`; for an annotated tag the ^{} line).
+community.general     14.1.0   cc761228a823927e5e9e85a6d8b0683aa0269ddd  https://github.com/ansible-collections/community.general.git
+community.postgresql  5.1.4    1bf77b53fbb7384b160a10e9f53ba6eebcbaec06  https://github.com/ansible-collections/community.postgresql.git
+community.sops        2.5.1    8762b3e3622adbcebd6dee8c6e20da15c93a27e7  https://github.com/ansible-collections/community.sops.git
+vmware.vmware         2.13.0   1ff39a022902220028c184dd7c03768f449d4c63  https://github.com/ansible-collections/vmware.vmware.git
+vmware.vmware_rest    5.1.0    36bfebddb811ce74114731fe5b911252059b58a8  https://github.com/ansible-collections/vmware.vmware_rest.git
+oxlorg.opnsense       26.7.11  ad40a11e36f332e1b502b0f914e7e84803478270  https://github.com/O-X-L/ansible-opnsense.git
